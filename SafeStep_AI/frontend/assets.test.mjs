@@ -55,4 +55,25 @@ assert.ok(!xbot.has("stumble_catch"), "original Xbot exercises the fallback path
 assert.ok(walker.scene.getObjectByName("mixamorigRightFoot"), "right foot bone resolves");
 const alerted = walker.animations.find((c) => c.name === "alerted");
 assert.ok(alerted.tracks.every((t) => /mixamorig(Neck|Head)\./.test(t.name)), "alerted is neck/head only");
+
+// Floor contact: no toe joint may sink further than the source walk does (~4 mm).
+function lowestToe(gltf, clip) {
+  const mixer = new THREE.AnimationMixer(gltf.scene);
+  const action = mixer.clipAction(clip).play();
+  const toes = ["LeftToe_End", "RightToe_End", "LeftToeBase", "RightToeBase"].map((n) => gltf.scene.getObjectByName("mixamorig" + n));
+  const v = new THREE.Vector3();
+  let low = Infinity;
+  for (let t = 0; t <= clip.duration + 1e-6; t += 1 / 120) {
+    action.time = t;
+    mixer.update(0);
+    gltf.scene.updateMatrixWorld(true);
+    for (const toe of toes) low = Math.min(low, toe.getWorldPosition(v).y);
+  }
+  mixer.stopAllAction();
+  return low;
+}
+for (const name of ["walk", "walk_cautious", "stumble_catch"]) {
+  const low = lowestToe(walker, walker.animations.find((c) => c.name === name));
+  assert.ok(low > -0.005, `${name} keeps toe joints above the floor (lowest ${(low * 100).toFixed(2)} cm)`);
+}
 console.log("asset checks passed");

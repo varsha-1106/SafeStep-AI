@@ -34,6 +34,7 @@ Model files live in `static/models/` so Streamlit can serve them
   Public redistribution of the editable rig source has not been verified.
 - **Walker clips:** `walk`, `idle`, `sneak_pose` and the other legacy actions come from the Xbot example file.
   `walk_cautious` is adapted from its walk. `alerted` and `stumble_catch` are new Blender actions authored on the Xbot rig for SafeStep.
+  `stumble_catch` has had a floor-contact pass so no toe joint sinks below the floor (see `frontend/assets.test.mjs`).
 - The editable Blender sources (`safestep-shoe.blend`, `safestep-walker.blend`), build scripts and previews are kept locally and are not committed.
 
 ## Notes
