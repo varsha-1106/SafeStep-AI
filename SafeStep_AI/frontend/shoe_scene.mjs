@@ -1,18 +1,61 @@
 /**
- * Shoe view: a real sneaker model (Poly by Google, CC-BY 3.0; see assets/CREDITS.md)
- * rolling through a heel-strike → toe-off cycle, tilted by the simulated IMU.
- * Heel, mid-foot and toe pressure light up an insole map in the HUD.
+ * Shoe view: the SafeStep shoe (authored in Blender, see assets/CREDITS.md) rolling
+ * through a heel-strike → toe-off cycle, tilted by the simulated IMU. Heel, mid-foot
+ * and toe pressure drive the pad_heel / pad_mid / pad_toe glow independently, and the
+ * imu mesh anchors the haptic effects. The legacy Poly sneaker still works as a fallback.
  *
  * Shoe frame: toe is -Z, heel is +Z, sole on y = 0 (see shoe_pose.mjs).
  */
 import * as THREE from "three";
 import { toCreasedNormals } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { pressureColor, stepOrientation, strideSeconds, walkPose } from "./shoe_pose.mjs";
+import { padEmission, pressureColor, stepOrientation, strideSeconds, walkPose } from "./shoe_pose.mjs";
 import { PALETTE, hapticJitter, stateStyle, stepMotion, stumblePose } from "./gait_state.mjs";
 import { buildHud, createStage, loadGLB, makeFloorRing, makeGlowDisc, paintHud } from "./stage.mjs";
 
 const SHOE_LENGTH = 1.0;
 const clamp = (v, limit) => Math.max(-limit, Math.min(limit, v));
+export const PAD_ZONES = ["heel", "mid", "toe"];
+// Where the pads sit on the legacy sneaker (shoe frame), so its floor glow lines up too.
+const LEGACY_PAD_Z = { heel: 0.35, mid: 0.03, toe: -0.28 };
+const LEGACY_IMU = new THREE.Vector3(0.12, 0.07, 0.33);
+
+/** True for the SafeStep shoe export: it carries the named sensor meshes. */
+export function isSafeStepShoe(root) {
+  return PAD_ZONES.every((zone) => root.getObjectByName(`pad_${zone}`)) && Boolean(root.getObjectByName("imu"));
+}
+
+/**
+ * SafeStep shoe: keep the authored transform (1 unit on Z, toe at -Z, sole on y = 0)
+ * and the authored materials. The pads and the IMU share one material in the file, so
+ * each gets its own runtime copy to glow independently.
+ */
+export function prepareSafeStepShoe(source) {
+  const model = source.clone(true);
+  model.traverse((obj) => {
+    if (!obj.isMesh) return;
+    obj.castShadow = true;
+    obj.receiveShadow = true;
+  });
+  const own = (mesh, label) => {
+    mesh.material = mesh.material.clone();
+    mesh.material.name = `${mesh.material.name} (${label})`;
+    mesh.material.emissive = new THREE.Color(0x000000);
+    mesh.material.emissiveIntensity = 0;
+    return mesh;
+  };
+  const pads = Object.fromEntries(PAD_ZONES.map((zone) => [zone, own(model.getObjectByName(`pad_${zone}`), zone)]));
+  const imu = own(model.getObjectByName("imu"), "imu");
+  const shoe = new THREE.Group();
+  shoe.name = "safestep-shoe";
+  shoe.add(model);
+  shoe.userData = { kind: "safestep", pads, padAnchors: pads, imu, materials: {} };
+  return shoe;
+}
+
+/** Pick the right preparation for whichever shoe model was loaded. */
+export function prepareShoe(source) {
+  return isSafeStepShoe(source) ? prepareSafeStepShoe(source) : prepareSneaker(source);
+}
 
 /**
  * Keep only the right shoe of the pair, restyle it, and normalise it to the shoe
@@ -60,7 +103,20 @@ export function prepareSneaker(source) {
   const shoe = new THREE.Group();
   shoe.name = "sneaker";
   shoe.add(holder);
-  shoe.userData.materials = { upper };
+  // Invisible anchors stand in for the pads and the IMU on the legacy model.
+  const padAnchors = {};
+  for (const zone of PAD_ZONES) {
+    const anchor = new THREE.Object3D();
+    anchor.name = `anchor_${zone}`;
+    anchor.position.set(0, 0, LEGACY_PAD_Z[zone]);
+    shoe.add(anchor);
+    padAnchors[zone] = anchor;
+  }
+  const imu = new THREE.Object3D();
+  imu.name = "anchor_imu";
+  imu.position.copy(LEGACY_IMU);
+  shoe.add(imu);
+  shoe.userData = { kind: "legacy", pads: null, padAnchors, imu, materials: { upper } };
   return shoe;
 }
 
@@ -123,6 +179,16 @@ export function createShoeView(root, data) {
   contact.position.y = 0.005;
   scene.add(contact);
   const _sole = new THREE.Vector3();
+  const _anchor = new THREE.Vector3();
+  // Light spilling onto the floor under each pressure pad (the pads face the floor).
+  const spills = Object.fromEntries(
+    PAD_ZONES.map((zone) => {
+      const disc = makeGlowDisc(0.42);
+      disc.position.y = 0.007;
+      scene.add(disc);
+      return [zone, disc];
+    }),
+  );
   const rings = [makeFloorRing(0.45, 0.02), makeFloorRing(0.45, 0.014)];
   rings.forEach((r) => scene.add(r));
 
@@ -139,11 +205,14 @@ export function createShoeView(root, data) {
     shoe: null,
     phase: 0,
     imu: { pitch: 0, roll: 0, yaw: 0 },
+    shoeKind: null,
+    pads: {},
   };
 
   loadGLB(String(data?.assets?.shoe || ""))
     .then((gltf) => {
-      view.shoe = prepareSneaker(gltf.scene);
+      view.shoe = prepareShoe(gltf.scene);
+      view.shoeKind = view.shoe.userData.kind;
       pivot.add(view.shoe);
       ui.loading.classList.add("done");
     })
@@ -200,17 +269,53 @@ export function createShoeView(root, data) {
 
     halo.material.color.copy(color);
     halo.material.opacity = 0.14 + 0.14 * motion.ring;
+
+    // The IMU is the hardware anchor: haptic rings centre on it and it pulses with the motor.
+    const ud = view.shoe?.userData;
+    if (ud?.imu) {
+      ud.imu.getWorldPosition(_anchor);
+    } else {
+      _anchor.set(0, 0, -0.05);
+    }
     rings.forEach((ring, i) => {
       const wave = (motion.clock * (style.haptic === 2 ? 2.2 : 1.3) + i * 0.5) % 1;
-      ring.position.set(0, 0.006, -0.05);
+      ring.position.set(_anchor.x, 0.006, _anchor.z);
       ring.scale.set(0.8 + wave * 0.9, 1, 1.25 * (0.8 + wave * 0.9));
       ring.material.color.copy(color);
       ring.material.opacity = style.haptic ? (1 - wave) * 0.85 * motion.ring : 0;
     });
+    if (ud?.kind === "safestep") {
+      const pulse = style.haptic ? 0.5 + 0.5 * Math.sin(motion.clock * (style.haptic === 2 ? 18 : 9)) : 0;
+      ud.imu.material.emissive.copy(color);
+      ud.imu.material.emissiveIntensity = style.haptic ? 0.6 + 1.6 * pulse : 0.15;
+    }
     lights.rim.color.copy(color);
     lights.rim.intensity = motion.status === "IDLE" ? 0 : 1.4 + 1.8 * motion.alert;
-    if (view.shoe) {
-      view.shoe.userData.materials.upper.emissive.copy(color).multiplyScalar(0.12 * motion.alert);
+    if (ud?.materials?.upper) {
+      // Legacy sneaker only: the SafeStep shoe keeps its authored materials.
+      ud.materials.upper.emissive.copy(color).multiplyScalar(0.12 * motion.alert);
+    }
+
+    // Each pressure pad glows on its own, plus a matching spill on the floor beneath it.
+    for (const zone of PAD_ZONES) {
+      const glow = padEmission(d[zone], walking);
+      view.pads[zone] = glow;
+      const pad = ud?.pads?.[zone];
+      if (pad) {
+        pad.material.emissive.setRGB(glow.r, glow.g, glow.b);
+        pad.material.emissiveIntensity = glow.intensity;
+      }
+      const disc = spills[zone];
+      const anchor = ud?.padAnchors?.[zone];
+      if (anchor) {
+        anchor.getWorldPosition(_sole);
+        disc.position.x = _sole.x;
+        disc.position.z = _sole.z;
+        disc.material.color.setRGB(glow.r, glow.g, glow.b);
+        disc.material.opacity = walking ? glow.load * 0.9 * Math.max(0, 1 - Math.max(0, _sole.y) * 5) : 0;
+      } else {
+        disc.material.opacity = 0;
+      }
     }
 
     // Insole map follows the three pressure sensors.
@@ -224,7 +329,7 @@ export function createShoeView(root, data) {
 
     // Alert badge above the shoe.
     if (motion.alert > 0.02) {
-      const p = stage.toScreen(new THREE.Vector3(0, 0.98, -0.05));
+      const p = stage.toScreen(new THREE.Vector3(_anchor.x * 0.5, 0.98, _anchor.z * 0.5 - 0.03));
       ui.alert.style.left = `${p.x}px`;
       ui.alert.style.top = `${p.y}px`;
       ui.alertText.textContent = stumbling ? "Near-slip · shoe alert sent" : "Slip risk · shoe alert active";

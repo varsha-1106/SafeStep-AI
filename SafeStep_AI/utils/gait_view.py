@@ -6,6 +6,7 @@ Models are served by Streamlit static serving from static/models/ (see assets/CR
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +15,13 @@ import streamlit as st
 _BUNDLE = Path(__file__).resolve().parents[1] / "assets" / "safestep_view.bundle.js"
 _CSS = ":host { display: block; height: 100%; }"
 VIEWS = {"Shoe view": "shoe", "Walker view": "walker"}
+
+# Model files under static/models/. The SafeStep exports are the default; the legacy
+# files (sneaker.glb, xbot.glb) stay available, and the viewer falls back gracefully
+# on them (generic sneaker, procedural cautious walk and stumble). Override to try them:
+#   SAFESTEP_SHOE_MODEL=sneaker.glb SAFESTEP_WALKER_MODEL=xbot.glb streamlit run app.py
+SHOE_MODEL = os.environ.get("SAFESTEP_SHOE_MODEL") or "safestep_shoe.glb"
+WALKER_MODEL = os.environ.get("SAFESTEP_WALKER_MODEL") or "safestep_walker.glb"
 
 
 def _component_js() -> str:
@@ -48,6 +56,7 @@ def _component():
 
 
 def _static_url(name: str) -> str:
+    name = Path(name).name  # a bare file name inside static/models/
     base = (st.get_option("server.baseUrlPath") or "").strip("/")
     prefix = f"/{base}" if base else ""
     return f"{prefix}/app/static/models/{name}"
@@ -92,6 +101,6 @@ def render_gait_view(
             "gx": _number(sample, "gx"),
             "gy": _number(sample, "gy"),
             "gz": _number(sample, "gz"),
-            "assets": {"shoe": _static_url("sneaker.glb"), "walker": _static_url("xbot.glb")},
+            "assets": {"shoe": _static_url(SHOE_MODEL), "walker": _static_url(WALKER_MODEL)},
         },
     )

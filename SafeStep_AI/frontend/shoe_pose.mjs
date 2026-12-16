@@ -102,3 +102,13 @@ export function pressureColor(kpa, alarm) {
     b: from[2] + (to[2] - from[2]) * mix,
   };
 }
+
+/**
+ * Emission for one plantar pressure pad: colour from the pressure scale and an
+ * intensity that rises with load. Each pad is driven on its own.
+ */
+export function padEmission(kpa, walking) {
+  const load = Math.min(1, Math.max(0, (Number(kpa) || 0) / 260));
+  const c = pressureColor(kpa, false);
+  return { r: c.r, g: c.g, b: c.b, load, intensity: walking ? 0.15 + 2.4 * load : 0.05 };
+}

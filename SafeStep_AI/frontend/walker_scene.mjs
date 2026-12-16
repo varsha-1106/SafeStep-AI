@@ -1,6 +1,8 @@
 /**
- * Walker view: a rigged character (three.js "Xbot", see assets/CREDITS.md) walking
- * on a treadmill floor, driven by the same simulated status as the shoe view.
+ * Walker view: a rigged character walking on a treadmill floor, driven by the
+ * same simulated status as the shoe view. Works with the SafeStep walker
+ * (Xbot rig + authored walk_cautious / alerted / stumble_catch clips) and, as a
+ * fallback, with the original three.js Xbot (walk, idle, sneak_pose only).
  *
  *   NORMAL          natural walk, green halo
  *   UNCERTAIN       slower cautious walk, amber vibration ring at the right foot,
@@ -10,7 +12,7 @@
  */
 import * as THREE from "three";
 import * as SkeletonUtils from "three/examples/jsm/utils/SkeletonUtils.js";
-import { PALETTE, hapticJitter, stateStyle, stepMotion, stumblePose } from "./gait_state.mjs";
+import { PALETTE, approach, hapticJitter, stateStyle, stepMotion, stumblePose } from "./gait_state.mjs";
 import { buildHud, createStage, loadGLB, makeFloorRing, makeGlowDisc, paintHud } from "./stage.mjs";
 
 const WALK_METRES_PER_SECOND = 1.25; // matches the Xbot walk clip stride
@@ -76,6 +78,10 @@ export function createWalker(root, data) {
   };
   scene.add(view.root);
 
+  // Play counters for automated checks (alerted once per UNCERTAIN entry, one catch per risk event).
+  view.stats = { clips: {}, alertedPlays: 0, catchPlays: 0, catchActive: false };
+  const weights = { idle: 0, walk: 0, cautious: 0, catch: 0 };
+
   loadGLB(String(data?.assets?.walker || ""))
     .then((gltf) => {
       const model = SkeletonUtils.clone(gltf.scene);
@@ -83,26 +89,57 @@ export function createWalker(root, data) {
       view.root.add(model);
       view.model = model;
       const find = (name) => model.getObjectByName(`mixamorig${name}`);
-      ["Hips", "Spine", "Spine1", "Spine2", "Neck", "Head", "LeftArm", "RightArm", "LeftForeArm", "RightForeArm", "RightFoot", "LeftFoot"].forEach(
-        (name) => (view.bones[name] = find(name)),
-      );
+      [
+        "Hips", "Spine", "Spine1", "Spine2", "Neck", "Head", "HeadTop_End",
+        "LeftArm", "RightArm", "LeftForeArm", "RightForeArm",
+        "RightFoot", "LeftFoot", "RightToe_End", "LeftToe_End",
+      ].forEach((name) => (view.bones[name] = find(name)));
+
       const mixer = new THREE.AnimationMixer(model);
-      const clip = (name) => gltf.animations.find((a) => a.name === name);
-      const walk = mixer.clipAction(clip("walk"));
-      const idle = mixer.clipAction(clip("idle"));
-      // sneak_pose is an additive layer in this file: a cautious, knees-bent posture.
-      const sneakClip = clip("sneak_pose").clone();
-      THREE.AnimationUtils.makeClipAdditive(sneakClip);
-      const sneak = mixer.clipAction(THREE.AnimationUtils.subclip(sneakClip, "caution", 2, 3, 30));
-      [walk, idle, sneak].forEach((a) => {
-        a.enabled = true;
-        a.setEffectiveTimeScale(1);
-        a.setEffectiveWeight(0);
-        a.play();
-      });
-      sneak.blendMode = THREE.AdditiveAnimationBlendMode;
+      const clips = Object.fromEntries(gltf.animations.map((c) => [c.name, c]));
+      const loop = (clip) => {
+        const action = mixer.clipAction(clip);
+        action.enabled = true;
+        action.setEffectiveTimeScale(1);
+        action.setEffectiveWeight(0);
+        action.play();
+        return action;
+      };
+      const once = (clip, clamp) => {
+        const action = mixer.clipAction(clip);
+        action.setLoop(THREE.LoopOnce, 1);
+        action.clampWhenFinished = clamp;
+        return action;
+      };
+
+      // Legacy clips present in the original Xbot and in the SafeStep walker.
+      const actions = { walk: loop(clips.walk), idle: loop(clips.idle) };
+      if (clips.sneak_pose) {
+        // sneak_pose is an additive layer: a cautious, knees-bent posture (fallback for walk_cautious).
+        const sneakClip = clips.sneak_pose.clone();
+        THREE.AnimationUtils.makeClipAdditive(sneakClip);
+        actions.sneak = loop(THREE.AnimationUtils.subclip(sneakClip, "caution", 2, 3, 30));
+        actions.sneak.blendMode = THREE.AdditiveAnimationBlendMode;
+      }
+      // Optional authored SafeStep clips. Each one falls back to the legacy behaviour when missing.
+      if (clips.walk_cautious) actions.cautious = loop(clips.walk_cautious);
+      if (clips.alerted) {
+        // Neck/head-only reaction, layered on top of the walk. Frame 0 is the additive reference.
+        const alerted = clips.alerted.clone();
+        THREE.AnimationUtils.makeClipAdditive(alerted, 0);
+        actions.alerted = once(alerted, false);
+      }
+      if (clips.stumble_catch) actions.catch = once(clips.stumble_catch, true);
+
+      view.stats.clips = {
+        cautious: Boolean(actions.cautious),
+        alerted: Boolean(actions.alerted),
+        catch: Boolean(actions.catch),
+        sneak: Boolean(actions.sneak),
+      };
+      view.catchSeconds = actions.catch ? clips.stumble_catch.duration : 0;
       view.mixer = mixer;
-      view.actions = { walk, idle, sneak };
+      view.actions = actions;
       view.ready = true;
       ui.loading.classList.add("done");
     })
@@ -112,7 +149,9 @@ export function createWalker(root, data) {
     });
 
   view.frame = (dt) => {
-    const motion = stepMotion(view.motion, view.data, dt);
+    // With an authored catch, the stumble window matches the clip so the
+    // animation and the status effects finish together.
+    const motion = stepMotion(view.motion, view.data, dt, { stumbleSeconds: view.catchSeconds || undefined });
     view.motion = motion;
     const style = stateStyle(motion.status);
     const palette = PALETTE[motion.status];
@@ -123,20 +162,61 @@ export function createWalker(root, data) {
     frameCamera(stage);
 
     if (view.ready) {
-      const { walk, idle, sneak } = view.actions;
-      const moving = Math.min(1, motion.speed / 0.25);
-      walk.setEffectiveWeight(moving);
-      idle.setEffectiveWeight(1 - moving);
-      const pace = Math.max(0.2, motion.speed) * (stumbling ? s.timeScale : 1);
-      walk.setEffectiveTimeScale(pace);
-      const cautious = motion.status === "UNCERTAIN" ? 0.45 : motion.status === "RISK CONFIRMED" ? 0.6 : 0;
-      sneak.setEffectiveWeight(view._caution = THREE.MathUtils.lerp(view._caution || 0, cautious, 1 - Math.exp(-3 * dt)));
+      const act = view.actions;
+      const authoredCatch = Boolean(act.catch);
+      const proceduralStumble = stumbling && !authoredCatch;
+
+      // One-shots.
+      if (motion.enteredUncertain && act.alerted) {
+        act.alerted.reset();
+        act.alerted.setEffectiveWeight(1);
+        act.alerted.play();
+        view.stats.alertedPlays += 1;
+      }
+      if (motion.stumbleStarted && authoredCatch) {
+        act.catch.reset();
+        act.catch.setEffectiveTimeScale(1);
+        act.catch.play();
+        view.stats.catchPlays += 1;
+        view.stats.catchActive = true;
+      }
+      if (view.stats.catchActive && (act.catch.paused || act.catch.time >= view.catchSeconds - 1e-3)) {
+        view.stats.catchActive = false; // resume the cautious loop
+      }
+
+      // Locomotion weights with a short crossfade (~0.15 s).
+      const cautiousState = motion.status === "UNCERTAIN" || motion.status === "RISK CONFIRMED";
+      const target = { idle: 0, walk: 0, cautious: 0, catch: 0 };
+      if (view.stats.catchActive) target.catch = 1;
+      else if (motion.status === "IDLE") target.idle = 1;
+      else if (cautiousState && act.cautious) target.cautious = 1;
+      else target.walk = 1;
+      let sum = 0;
+      for (const k of Object.keys(weights)) {
+        weights[k] = approach(weights[k], target[k], 14, dt);
+        sum += weights[k];
+      }
+      for (const k of Object.keys(weights)) weights[k] /= sum || 1;
+      act.idle.setEffectiveWeight(weights.idle);
+      act.walk.setEffectiveWeight(weights.walk);
+      act.walk.setEffectiveTimeScale(Math.max(0.2, motion.speed) * (proceduralStumble ? s.timeScale : 1));
+      if (act.cautious) act.cautious.setEffectiveWeight(weights.cautious);
+      if (act.catch) {
+        act.catch.setEffectiveWeight(weights.catch);
+        if (!view.stats.catchActive && weights.catch < 0.01 && act.catch.isRunning() === false && act.catch.enabled) act.catch.stop();
+      }
+      if (act.sneak) {
+        // Legacy cautious posture only when the authored cautious loop is missing.
+        const caution = act.cautious ? 0 : motion.status === "UNCERTAIN" ? 0.45 : motion.status === "RISK CONFIRMED" ? 0.6 : 0;
+        view._caution = THREE.MathUtils.lerp(view._caution || 0, caution, 1 - Math.exp(-3 * dt));
+        act.sneak.setEffectiveWeight(view._caution);
+      }
       view.mixer.update(dt);
       view.model.updateMatrixWorld(true);
 
-      // Stumble-and-catch layered on top of the walk. Lean is capped: no fall.
+      // Procedural stumble-and-catch, only when there is no authored catch. Lean is capped: no fall.
       const b = view.bones;
-      if (stumbling) {
+      if (proceduralStumble) {
         rotateBoneWorld(b.Hips, X_AXIS, s.lean * 0.35);
         rotateBoneWorld(b.Spine, X_AXIS, s.lean * 0.25);
         rotateBoneWorld(b.Spine1, X_AXIS, s.lean * 0.2);
@@ -153,10 +233,12 @@ export function createWalker(root, data) {
       const buzz = hapticJitter(style.haptic, motion.clock);
       if (buzz) rotateBoneWorld(b.RightFoot, Z_AXIS, buzz * 6);
 
-      view.root.position.set(0, -(stumbling ? s.dip : 0), stumbling ? s.surge : 0);
+      // Root dip/surge belong to the procedural stumble; the authored catch moves the body itself.
+      view.root.position.set(0, proceduralStumble ? -s.dip : 0, proceduralStumble ? s.surge : 0);
 
       // Treadmill: the floor moves under the feet at walking pace.
-      const metres = WALK_METRES_PER_SECOND * motion.speed * (stumbling ? Math.min(1.2, s.timeScale) : 1) * walk.getEffectiveWeight();
+      const pace = view.stats.catchActive ? 0.5 : proceduralStumble ? Math.min(1.2, s.timeScale) : 1;
+      const metres = WALK_METRES_PER_SECOND * motion.speed * pace * (1 - weights.idle);
       floorTex.offset.y -= (metres * dt * floorTex.repeat.y) / 16;
 
       // Rings follow the instrumented (right) foot.

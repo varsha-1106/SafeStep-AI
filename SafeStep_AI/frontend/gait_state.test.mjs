@@ -38,3 +38,20 @@ assert.ok(m.alert < 0.05 && Math.abs(m.speed - 1) < 0.05, "back to a normal walk
 assert.equal(hapticJitter(0, 0.1), 0);
 assert.ok(Math.abs(hapticJitter(2, 0.0066)) > 0, "alert buzz moves the foot");
 console.log("gait state checks passed");
+
+// Entry events and clip-length stumble timing.
+let e = stepMotion(null, { status: "NORMAL" }, 0.05);
+e = stepMotion(e, { status: "UNCERTAIN" }, 0.05);
+assert.equal(e.enteredUncertain, true, "entering UNCERTAIN is flagged once");
+e = stepMotion(e, { status: "UNCERTAIN" }, 0.05);
+assert.equal(e.enteredUncertain, false, "staying UNCERTAIN does not re-flag");
+e = stepMotion(e, { status: "RISK CONFIRMED", alarm_id: 9 }, 0.05, { stumbleSeconds: 1.5 });
+assert.equal(e.stumbleStarted, true, "a risk event starts one stumble");
+let frames = 0;
+while (e.stumble >= 0 && frames < 200) {
+  e = stepMotion(e, { status: "RISK CONFIRMED", alarm_id: 9 }, 0.05, { stumbleSeconds: 1.5 });
+  assert.equal(e.stumbleStarted, false);
+  frames += 1;
+}
+assert.ok(Math.abs(frames * 0.05 - 1.5) < 0.11, `stumble window follows the clip length (${frames * 0.05}s)`);
+console.log("gait state event checks passed");

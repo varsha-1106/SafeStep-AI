@@ -82,12 +82,19 @@ export function stumblePose(p) {
 /**
  * Advance the shared motion state by dt seconds.
  * A stumble starts when the status enters RISK CONFIRMED or a new alarm id
- * arrives, and always plays to the end.
+ * arrives, and always plays to the end. `opts.stumbleSeconds` lets a view match
+ * the stumble window to an authored clip so the animation and the status
+ * effects finish together.
+ *
+ * One-frame events on the returned state:
+ *   enteredUncertain : the status just became UNCERTAIN
+ *   stumbleStarted   : a new stumble (risk event) just began
  */
-export function stepMotion(prev, data, dt) {
+export function stepMotion(prev, data, dt, opts = {}) {
   const status = normaliseStatus(data?.status);
   const alarmId = data?.alarm_id ?? null;
   const style = stateStyle(status);
+  const seconds = Number(opts.stumbleSeconds) > 0 ? Number(opts.stumbleSeconds) : STUMBLE_SECONDS;
   const state = {
     status,
     alarmId: prev?.alarmId ?? null,
@@ -96,15 +103,17 @@ export function stepMotion(prev, data, dt) {
     ring: prev?.ring ?? 0,
     alert: prev?.alert ?? 0,
     clock: (prev?.clock ?? 0) + Math.max(0, dt),
+    enteredUncertain: status === "UNCERTAIN" && prev?.status !== "UNCERTAIN",
+    stumbleStarted: false,
   };
   const enteredRisk = status === "RISK CONFIRMED" && prev?.status !== "RISK CONFIRMED";
   const newAlarm = alarmId !== null && alarmId !== state.alarmId;
   if (newAlarm) state.alarmId = alarmId;
   if ((enteredRisk || (newAlarm && status === "RISK CONFIRMED")) && state.stumble < 0) {
     state.stumble = 0;
-  }
-  if (state.stumble >= 0) {
-    state.stumble += Math.max(0, dt) / STUMBLE_SECONDS;
+    state.stumbleStarted = true;
+  } else if (state.stumble >= 0) {
+    state.stumble += Math.max(0, dt) / seconds;
     if (state.stumble >= 1) state.stumble = -1;
   }
   state.speed = approach(state.speed, style.speed, 3, dt);

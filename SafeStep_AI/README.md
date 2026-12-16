@@ -152,7 +152,22 @@ The dashboard follows the calm dark style of wearable apps such as Oura and Whoo
 |---|---|---|
 | NORMAL | Heel-to-toe roll, green halo | Normal walk, green halo |
 | UNCERTAIN | Amber vibration rings, "Haptic pulse" | Slower, cautious walk, amber ring at the right foot, "Haptic pulse" |
-| RISK CONFIRMED | Near-slip slide, then caught; red alert above the shoe | Stumble-and-catch (never a fall), red alert above the head, then a careful walk |
+| RISK CONFIRMED | Near-slip slide, then caught; red alert above the shoe | Authored stumble-and-catch (never a fall), red alert above the head, then the cautious walk |
+
+The default models are the SafeStep shoe and walker exported from Blender:
+
+- **Shoe:** the `pad_heel`, `pad_mid` and `pad_toe` meshes glow independently with heel, mid-foot and toe pressure.
+  The `imu` mesh anchors the haptic rings and pulse. Sensor placement is provisional.
+- **Walker:**
+  - NORMAL plays `walk`.
+  - UNCERTAIN loops `walk_cautious` and plays the additive `alerted` head/neck reaction once on entry.
+  - RISK CONFIRMED plays `stumble_catch` once per risk event, then returns to the cautious loop.
+
+The legacy sneaker and Xbot remain as fallbacks. Without the optional clips, the walker uses walk + `sneak_pose` and a procedural stumble. To run with them:
+
+```bash
+SAFESTEP_SHOE_MODEL=sneaker.glb SAFESTEP_WALKER_MODEL=xbot.glb streamlit run app.py
+```
 
 The 3D source is in `frontend/` (three.js). Models are in `static/models/`, served by Streamlit static serving.
 Sources and licenses are in [`assets/CREDITS.md`](assets/CREDITS.md).
