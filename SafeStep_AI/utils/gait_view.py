@@ -56,10 +56,17 @@ def _component():
 
 
 def _static_url(name: str) -> str:
+    """URL of a file in static/models/ for the browser.
+
+    Without a configured base path the URL is relative ("app/static/models/x.glb")
+    so the browser resolves it against the page. That keeps it working when a
+    proxy mounts the app under a prefix it doesn't tell Streamlit about, as
+    Community Cloud does ("/~/+/"); an absolute "/app/static/..." would hit the
+    proxy's own page there and load HTML instead of the model.
+    """
     name = Path(name).name  # a bare file name inside static/models/
     base = (st.get_option("server.baseUrlPath") or "").strip("/")
-    prefix = f"/{base}" if base else ""
-    return f"{prefix}/app/static/models/{name}"
+    return f"/{base}/app/static/models/{name}" if base else f"app/static/models/{name}"
 
 
 def _number(sample: dict[str, Any] | None, key: str, default: float = 0.0) -> float:

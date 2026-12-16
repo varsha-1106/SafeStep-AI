@@ -9,7 +9,21 @@ import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment
 export const BACKGROUND = 0x0d0f12;
 
 const gltfCache = new Map();
-export function loadGLB(url) {
+/**
+ * Resolve a model URL against the page. Python sends "app/static/models/x.glb"
+ * without a leading slash so it lands under whatever prefix the app is mounted
+ * at: "/" locally, "/~/+/" on Streamlit Community Cloud.
+ */
+export function resolveAssetUrl(url, base = globalThis.document?.baseURI) {
+  if (!url || !base) return url;
+  try {
+    return new URL(url, base).href;
+  } catch {
+    return url;
+  }
+}
+export function loadGLB(path) {
+  const url = resolveAssetUrl(path);
   if (!gltfCache.has(url)) {
     gltfCache.set(
       url,

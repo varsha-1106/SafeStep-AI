@@ -1,6 +1,6 @@
 [server]
 headless = true
-# Serves static/models/*.glb for the Shoe and Walker views at /app/static/...
+# Serves static/models/*.glb for the Shoe and Walker views at app/static/... (relative to the app's mount point)
 enableStaticServing = true
 
 [theme]

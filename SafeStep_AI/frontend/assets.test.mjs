@@ -77,3 +77,13 @@ for (const name of ["walk", "walk_cautious", "stumble_catch"]) {
   assert.ok(low > -0.005, `${name} keeps toe joints above the floor (lowest ${(low * 100).toFixed(2)} cm)`);
 }
 console.log("asset checks passed");
+
+// Model URLs resolve under the page's mount point (local "/" and Community Cloud "/~/+/").
+const { resolveAssetUrl } = await import("./stage.mjs");
+const rel = "app/static/models/safestep_walker.glb";
+assert.equal(resolveAssetUrl(rel, "http://localhost:8501/"), "http://localhost:8501/app/static/models/safestep_walker.glb");
+assert.equal(resolveAssetUrl(rel, "http://localhost:8501/live_sensors"), "http://localhost:8501/app/static/models/safestep_walker.glb");
+assert.equal(resolveAssetUrl(rel, "https://x.streamlit.app/~/+/"), "https://x.streamlit.app/~/+/app/static/models/safestep_walker.glb");
+assert.equal(resolveAssetUrl(rel, "https://x.streamlit.app/~/+/live_sensors"), "https://x.streamlit.app/~/+/app/static/models/safestep_walker.glb");
+assert.equal(resolveAssetUrl("/base/app/static/models/a.glb", "https://h/base/page"), "https://h/base/app/static/models/a.glb");
+console.log("asset url checks passed");
