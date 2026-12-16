@@ -208,6 +208,20 @@ def test_end_to_end_pipeline_and_persistence(tmp_path: Path) -> None:
     csv_text = csv_bytes.decode("utf-8")
     assert "alert_id" in csv_text and "RISK CONFIRMED" in csv_text
 
+    # Acknowledging one group does not acknowledge another wearer's alerts.
+    other_alert = alert_mgr.trigger_alert_if_confirmed(
+        user_id=uid2,
+        source_mode="SIMULATION",
+        decision=decisions[2],
+        sensor_snapshot=latest_snapshot,
+        bypass_cooldown=True,
+    )
+    assert other_alert is not None
+    assert db.acknowledge_alerts([alert_ev["alert_id"]]) == 1
+    assert db.acknowledge_alerts([alert_ev["alert_id"]]) == 0
+    assert db.get_alerts(user_id=uid1, acknowledged=0) == []
+    assert db.get_alerts(user_id=uid2, acknowledged=0)[0]["alert_id"] == other_alert["alert_id"]
+
     # TEST 15: AdaptiveFit configuration
     fit_res = apply_fit_configuration(
         db=db,

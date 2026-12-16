@@ -1,175 +1,116 @@
-"""Module 4: Adaptive Personalized Calibration Engine."""
+"""Capture and inspect a wearer’s normal-walking baseline."""
 
 from __future__ import annotations
 
 import pandas as pd
-import plotly.graph_objects as go
 import streamlit as st
 
 import config
 from modules.calibration import calibrate_from_readings, run_simulated_calibration
 from utils.helpers import get_active_user, get_database
+from utils.styles import render_page_heading, render_readouts, render_section
 
 db = get_database()
-users = db.list_users()
-active_user = get_active_user()
+users = {user["user_id"]: user for user in db.list_users()}
+active = get_active_user()
 
-st.subheader("Adaptive Personalized Calibration Engine", icon=":material/tune:")
-st.markdown(
-    "Learns each user's individual normal-walking baseline ($\\mu, \\sigma$) and applies "
-    "safe personalized standardization $z = (x - \\mu) / (\\sigma + \\varepsilon)$ to future gait predictions."
-)
-
+render_page_heading("Walking baseline", "Record normal walking for one wearer and inspect the measurements used to personalize gait detection.")
 if not users:
-    st.error("No user profiles found. Please create a profile first.")
+    st.info("Create a wearer profile before recording a baseline.")
     st.stop()
 
-col_ctrl, col_stats = st.columns([1.0, 1.4], gap="large")
+uid = st.selectbox(
+    "Wearer to calibrate", list(users), index=list(users).index(active["user_id"]) if active else 0,
+    format_func=lambda user_id: users[user_id]["name"], key="cal_target_user", width=280,
+)
+target = users[uid]
+calibration = db.get_active_calibration(uid)
+setup, evidence = st.columns([1, 1.65], gap="large")
 
-with col_ctrl:
+with setup:
+    render_section("Record a baseline")
     with st.container(border=True):
-        st.markdown("#### Calibration Workflow")
-        user_ids = [u["user_id"] for u in users]
-        default_idx = user_ids.index(active_user["user_id"]) if active_user else 0
-        target_uid = st.selectbox(
-            "Select User Profile to Calibrate",
-            options=user_ids,
-            index=default_idx,
-            format_func=lambda uid: next(f"{u['name']} ({u['calibration_status']})" for u in users if u["user_id"] == uid),
-            key="cal_target_user",
-        )
-        target_user = db.get_user(target_uid)
-
-        duration_sec = st.slider("Calibration Collection Duration (seconds)", min_value=3, max_value=20, value=6, step=1)
-        source_opt = st.segmented_control(
-            "Calibration Source",
-            options=["Simulated Normal Walking", "Current Sensor Buffer"],
-            default="Simulated Normal Walking",
-            key="cal_source_opt",
-        )
-
-        btn_label = "Recalibrate Baseline" if (target_user and target_user["calibration_status"] == "Calibrated") else "Start Calibration"
-        if st.button(btn_label, type="primary", icon=":material/play_circle:", width="stretch"):
-            progress = st.progress(0, text="Initializing calibration window collector...")
+        source = st.radio(
+            "Source", ["Simulated Normal Walking", "Current Sensor Buffer"], key="cal_source_opt",
+            format_func=lambda option: {
+                "Simulated Normal Walking": "Simulated walk", "Current Sensor Buffer": "Current sensor buffer"
+            }[option],
+    )
+        sm = st.session_state.sensor_manager
+        if source == "Current Sensor Buffer":
+            st.caption(f"{len(sm.buffer):,} buffered samples. Use a recording of normal walking.")
+        else:
+            duration = st.slider("Recording length (seconds)", 3, 20, 6, 1)
+        if st.button("Recalibrate Baseline" if calibration else "Start Calibration", type="primary"):
             try:
-                progress.progress(30, text="Collecting normal-walking telemetry...")
-                if source_opt == "Current Sensor Buffer":
-                    sm = st.session_state.sensor_manager
-                    samples = list(sm.buffer)
-                    result = calibrate_from_readings(
-                        db=db, user_id=target_uid, samples=samples, sampling_hz=sm.simulator.sampling_hz
-                    )
-                else:
-                    history_len = len(db.get_calibration_history(target_uid))
-                    result = run_simulated_calibration(
-                        db=db,
-                        user=target_user,
-                        duration_sec=float(duration_sec),
-                        sampling_hz=st.session_state.sensor_manager.simulator.sampling_hz,
-                        seed_offset=history_len * 31,
-                    )
-                progress.progress(100, text="Calibration baseline saved to SQLite.")
-                st.session_state.active_user_id = target_uid
-                st.success(
-                    f"Calibration complete for **{target_user['name']}**: "
-                    f"{result['sample_count']} samples across {result['window_count']} windows stored."
-                )
+                with st.spinner("Calculating the baseline…"):
+                    if source == "Current Sensor Buffer":
+                        result = calibrate_from_readings(db, uid, list(sm.buffer), sm.simulator.sampling_hz)
+                    else:
+                        result = run_simulated_calibration(
+                            db=db, user=target, duration_sec=float(duration), sampling_hz=sm.simulator.sampling_hz,
+                            seed_offset=len(db.get_calibration_history(uid)) * 31,
+                        )
+                st.session_state.active_user_id = uid
+                st.toast(f"Saved {result['sample_count']:,} samples for {target['name']}.")
                 st.rerun()
             except Exception as exc:
-                progress.empty()
-                st.error(f"Calibration failed: {exc}")
+                st.error(f"Could not record a baseline: {exc}")
 
-    with st.container(border=True):
-        st.markdown("#### Profile Isolation Guarantee")
-        st.caption(
-            "Each calibration record is keyed by `user_id` in SQLite (`calibration_profiles`). "
-            "Calibrating one user never alters another user's baseline mean (μ) or standard deviation (σ)."
+with evidence:
+    render_section("Saved baseline", target["name"])
+    if calibration:
+        render_readouts(
+            ("Status", target["calibration_status"]),
+            ("Samples", f"{calibration['sample_count']:,}"),
+            ("Recorded", str(calibration["created_at"])[:10]),
         )
-
-with col_stats:
-    cal = db.get_active_calibration(target_uid)
-    with st.container(border=True):
-        st.markdown(f"#### Active Baseline Statistics — {target_user['name']}")
-        if cal:
-            m1, m2, m3 = st.columns(3)
-            m1.metric("Calibration Status", "Calibrated")
-            m2.metric("Samples Collected", str(cal["sample_count"]))
-            m3.metric("Timestamp", cal["created_at"])
-
-            rows = []
-            for feat in config.BASE_FEATURE_NAMES:
-                rows.append(
+        tab_features, tab_history, tab_compare = st.tabs(["Measurements", "History", "Compare wearers"])
+        with tab_features:
+            rows = [
+                {
+                    "Feature": feature.replace("_", " ").capitalize(),
+                    "Mean": calibration["baseline_mean"].get(feature),
+                    "Std. deviation": calibration["baseline_std"].get(feature),
+                }
+                for feature in config.BASE_FEATURE_NAMES
+            ]
+            st.dataframe(
+                pd.DataFrame(rows), hide_index=True, height=335, width="stretch",
+                column_config={
+                    "Mean": st.column_config.NumberColumn(format="%.3f"),
+                    "Std. deviation": st.column_config.NumberColumn(format="%.3f"),
+                },
+            )
+        with tab_history:
+            history = db.get_calibration_history(uid)
+            st.dataframe(
+                pd.DataFrame([
                     {
-                        "Feature": feat,
-                        "Baseline Mean (μ)": cal["baseline_mean"].get(feat, 0.0),
-                        "Baseline Std (σ)": cal["baseline_std"].get(feat, 0.0),
+                        "Recorded": item["created_at"], "Status": "Active" if item["is_active"] else "Archived",
+                        "Samples": item["sample_count"], "Duration (s)": item["duration_sec"],
+                        "Pressure (kPa)": item["baseline_mean"].get("pressure_mean"),
                     }
-                )
-            st.dataframe(pd.DataFrame(rows), hide_index=True, height=310)
+                    for item in history
+                ]),
+                hide_index=True, width="stretch",
+            )
+    else:
+        st.info("This wearer has no saved baseline.")
+        tab_compare = st.expander("Compare wearers")
+
+    with tab_compare:
+        rows = []
+        for user_id, user in users.items():
+            baseline = db.get_active_calibration(user_id)
+            if baseline:
+                mean = baseline["baseline_mean"]
+                rows.append({
+                    "Wearer": user["name"], "Length (mm)": user["foot_length_mm"],
+                    "Pressure (kPa)": mean.get("pressure_mean"), "Heel / toe": mean.get("heel_to_toe_ratio"),
+                    "Accel. (m/s²)": mean.get("accel_mag_mean"), "Gyro (rad/s)": mean.get("gyro_mag_mean"),
+                })
+        if rows:
+            st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
         else:
-            st.info(
-                f"**{target_user['name']}** has not been calibrated yet. Click **Start Calibration** to build their personal baseline.",
-                icon=":material/tune:",
-            )
-
-# Multi-User Baseline Comparison (demonstrates distinct profiles)
-st.subheader("Multi-User Baseline Comparison", icon=":material/compare:")
-comparison_rows = []
-for u in users:
-    u_cal = db.get_active_calibration(u["user_id"])
-    if u_cal:
-        comparison_rows.append(
-            {
-                "User": u["name"],
-                "Foot Length (mm)": u["foot_length_mm"],
-                "Pressure Mean μ (kPa)": u_cal["baseline_mean"].get("pressure_mean", 0.0),
-                "Heel/Toe Ratio μ": u_cal["baseline_mean"].get("heel_to_toe_ratio", 0.0),
-                "Accel Mag μ (m/s²)": u_cal["baseline_mean"].get("accel_mag_mean", 0.0),
-                "Gyro Mag μ (rad/s)": u_cal["baseline_mean"].get("gyro_mag_mean", 0.0),
-            }
-        )
-
-if comparison_rows:
-    comp_df = pd.DataFrame(comparison_rows)
-    st.dataframe(comp_df, hide_index=True)
-    if len(comparison_rows) >= 2:
-        fig = go.Figure()
-        fig.add_trace(
-            go.Bar(
-                name="Pressure Mean μ (kPa)",
-                x=comp_df["User"],
-                y=comp_df["Pressure Mean μ (kPa)"],
-                marker_color="#3B82F6",
-            )
-        )
-        fig.update_layout(
-            title="Personalized Baseline Pressure Mean Across Users",
-            height=260,
-            paper_bgcolor="rgba(0,0,0,0)",
-            plot_bgcolor="#0F172A",
-            font=dict(color="#CBD5E1"),
-            margin=dict(l=40, r=20, t=42, b=32),
-        )
-        st.plotly_chart(fig, width="stretch")
-else:
-    st.caption("Calibrate at least one user profile to inspect baseline comparison metrics.")
-
-st.subheader("Calibration History", icon=":material/history:")
-hist = db.get_calibration_history(target_uid)
-if hist:
-    hist_df = pd.DataFrame(
-        [
-            {
-                "Calibration ID": h["calibration_id"],
-                "Timestamp": h["created_at"],
-                "Samples": h["sample_count"],
-                "Duration (s)": h["duration_sec"],
-                "Active": "Yes" if h["is_active"] else "Archived",
-                "Pressure Mean μ": h["baseline_mean"].get("pressure_mean", 0.0),
-            }
-            for h in hist
-        ]
-    )
-    st.dataframe(hist_df, hide_index=True)
-else:
-    st.caption("No calibration history records for the selected user.")
+            st.caption("Baseline comparisons appear after a recording is saved.")

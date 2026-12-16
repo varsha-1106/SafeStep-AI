@@ -15,7 +15,7 @@ if str(ROOT_DIR) not in sys.path:
 import config
 from modules.analytics import compute_monitoring_summary
 from modules.sensor_manager import SensorManager
-from utils.helpers import format_uptime, get_active_user, get_ai_model, get_database, init_session_state
+from utils.helpers import get_active_user, get_database, init_session_state
 from utils.demo_alarm import arm_demo_audio
 from utils.styles import inject_custom_css, render_top_header
 
@@ -23,7 +23,7 @@ st.set_page_config(
     page_title="SafeStep AI | Smart Safety Footwear",
     page_icon=":material/shield:",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="auto",
 )
 
 inject_custom_css()
@@ -31,7 +31,6 @@ arm_demo_audio()
 init_session_state()
 
 db = get_database()
-model = get_ai_model()
 active_user = get_active_user()
 sm: SensorManager = st.session_state.sensor_manager
 
@@ -40,19 +39,19 @@ if config.LOGO_PATH.exists():
 
 pages = {
     "Monitoring": [
-        st.Page("app_pages/dashboard.py", title="Main Dashboard", icon=":material/dashboard:", default=True),
-        st.Page("app_pages/live_monitoring.py", title="Live Sensor Monitoring", icon=":material/sensors:"),
-        st.Page("app_pages/ai_detection.py", title="AI & Hazard Detection", icon=":material/psychology:"),
+        st.Page("app_pages/dashboard.py", title="Overview", icon=":material/dashboard:", default=True),
+        st.Page("app_pages/live_monitoring.py", title="Live sensors", icon=":material/sensors:"),
+        st.Page("app_pages/ai_detection.py", title="Detection review", icon=":material/psychology:"),
     ],
-    "Personalization": [
-        st.Page("app_pages/calibration.py", title="Adaptive Calibration", icon=":material/tune:"),
-        st.Page("app_pages/adaptive_fit.py", title="AdaptiveFit Manager", icon=":material/footprint:"),
-        st.Page("app_pages/user_profiles.py", title="User Profiles", icon=":material/person:"),
+    "Wearers": [
+        st.Page("app_pages/user_profiles.py", title="Wearer profiles", icon=":material/person:"),
+        st.Page("app_pages/calibration.py", title="Walking baseline", icon=":material/tune:"),
+        st.Page("app_pages/adaptive_fit.py", title="Sole adjustment", icon=":material/footprint:"),
     ],
-    "Operations & Logs": [
-        st.Page("app_pages/alert_history.py", title="Alert History & Reports", icon=":material/notifications_active:"),
-        st.Page("app_pages/analytics.py", title="Performance Analytics", icon=":material/analytics:"),
-        st.Page("app_pages/settings.py", title="Hardware & Settings", icon=":material/settings:"),
+    "Operations": [
+        st.Page("app_pages/alert_history.py", title="Alert log", icon=":material/notifications_active:"),
+        st.Page("app_pages/analytics.py", title="Performance", icon=":material/analytics:"),
+        st.Page("app_pages/settings.py", title="Device settings", icon=":material/settings:"),
     ],
 }
 
@@ -65,28 +64,25 @@ with st.sidebar:
         user_map = {u["user_id"]: u["name"] for u in users}
         user_ids = list(user_map.keys())
         current_uid = st.session_state.active_user_id
-        idx = user_ids.index(current_uid) if current_uid in user_ids else 0
-        selected_uid = st.selectbox(
+        st.session_state.sidebar_user_selector = current_uid if current_uid in user_ids else user_ids[0]
+
+        def select_wearer() -> None:
+            st.session_state.active_user_id = st.session_state.sidebar_user_selector
+
+        st.selectbox(
             "Wearer",
             options=user_ids,
-            index=idx,
             format_func=lambda uid: user_map[uid],
             key="sidebar_user_selector",
+            on_change=select_wearer,
         )
-        if selected_uid != st.session_state.active_user_id:
-            st.session_state.active_user_id = selected_uid
-            active_user = db.get_user(selected_uid)
-            st.rerun()
     if active_user:
-        st.caption(
-            f"{active_user['calibration_status']} · fit {active_user['fit_state']} · "
-            f"{'simulated shoe' if sm.mode == 'SIMULATION' else 'hardware shoe'} · up {format_uptime(st.session_state.app_start_mono)}"
-        )
+        st.caption(f"{active_user['calibration_status']} · {active_user['fit_state']} fit")
 
 # Persistent Top Header
 summary = compute_monitoring_summary(db, user_id=active_user["user_id"] if active_user else None)
 render_top_header(
-    page_title=current_page.title,
+    page_title=next(group for group, entries in pages.items() if current_page in entries),
     user=active_user,
     mode=sm.mode,
     connection_label=sm.connection_status_label(),

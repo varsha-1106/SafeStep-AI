@@ -1,4 +1,4 @@
-"""Modules 13 & 14: ESP32 Hardware Serial Integration, System Settings & Database Backup."""
+"""Configure the sensor source, serial link, and local storage."""
 
 from __future__ import annotations
 
@@ -11,132 +11,111 @@ import config
 from modules.hardware_serial import PROTOCOL_SCHEMA_EXAMPLE, list_available_ports, parse_serial_payload
 from modules.sensor_manager import SensorManager
 from utils.helpers import get_database
+from utils.styles import render_page_heading, render_readouts, render_section
 
 db = get_database()
 sm: SensorManager = st.session_state.sensor_manager
-settings = db.get_settings()
+serial = sm.serial_client
 
-st.subheader("ESP32 Hardware Integration & System Settings", icon=":material/settings:")
+render_page_heading("Device settings")
 
-col_mode, col_hw = st.columns([1.0, 1.3], gap="large")
+connection_tab, protocol_tab, storage_tab = st.tabs(["Connection", "Packet tester", "Storage"])
 
-with col_mode:
-    with st.container(border=True):
-        st.markdown("#### Operating Mode Selection")
+with connection_tab:
+    source_col, serial_col = st.columns([1, 1.6], gap="large")
+    with source_col:
+        render_section("Sensor source")
         mode_choice = st.segmented_control(
-            "Telemetry Source Mode",
+            "Source",
             options=["SIMULATION", "HARDWARE"],
+            format_func=lambda mode: {"SIMULATION": "Simulator", "HARDWARE": "ESP32"}[mode],
             default=sm.mode,
             key="settings_mode_seg",
+            label_visibility="collapsed",
         )
         if mode_choice and mode_choice != sm.mode:
             sm.is_monitoring = False
             sm.set_mode(mode_choice)
             db.update_setting("operating_mode", mode_choice)
-            st.success(f"Switched operating mode to **{mode_choice} MODE**.")
             st.rerun()
-
         if sm.mode == "SIMULATION":
-            st.info(
-                "Simulation Mode is active. The full AI, calibration, risk decision, and alert "
-                "pipeline operates offline without requiring a physical COM port.",
-                icon=":material/memory:",
-            )
+            st.caption("Use the simulator to run gait checks without a shoe connected.")
         else:
-            st.warning(
-                "Hardware Mode expects a live ESP32 streaming 9-channel FSR + MPU6050 packets over USB Serial.",
-                icon=":material/usb:",
+            st.caption("Connect the ESP32 over USB and select its serial port.")
+
+    with serial_col:
+        render_section("Serial connection")
+        with st.container(border=True):
+            ports = {port["device"]: port["description"] for port in list_available_ports()}
+            port_col, baud_col = st.columns([1.5, 1])
+            with port_col:
+                if ports:
+                    selected_port = st.selectbox(
+                        "Port", list(ports), format_func=lambda dev: f"{dev} · {ports[dev]}", key="hw_port_select"
+                    )
+                else:
+                    selected_port = st.text_input("Port", value="COM3", key="hw_port_manual")
+                    st.caption("Enter the port manually if the device is already plugged in.")
+            with baud_col:
+                baud = st.selectbox(
+                    "Baud rate", [9600, 57600, 115200, 230400, 921600], index=2, key="hw_baud_select"
+                )
+
+            with st.container(horizontal=True, gap="small"):
+                connected = st.button("Connect Serial", type="primary", icon=":material/cable:")
+                disconnected = st.button("Disconnect")
+                reconnect = st.button("Reconnect")
+            if connected or reconnect:
+                ok, message = serial.connect(selected_port, int(baud)) if connected else serial.reconnect()
+                if ok:
+                    st.success(message)
+                else:
+                    st.error(message)
+            if disconnected:
+                serial.disconnect()
+                st.toast("Serial port disconnected.")
+
+            render_readouts(
+                ("Connection", sm.connection_status_label()),
+                ("Valid packets", str(serial.packets_received)),
+                ("Rejected packets", str(serial.packets_invalid)),
             )
 
-        st.markdown("#### Persistence & Storage")
-        persist_raw = st.toggle(
-            "Persist raw sensor telemetry batches to SQLite",
-            value=st.session_state.persist_telemetry,
-            key="settings_persist_toggle",
+with protocol_tab:
+    input_col, example_col = st.columns([1.25, 1], gap="large")
+    with input_col:
+        render_section("Validate one packet")
+        packet = st.text_area(
+            "JSON or nine-column CSV", value=json.dumps(PROTOCOL_SCHEMA_EXAMPLE), key="hw_test_pkt_input"
         )
-        st.session_state.persist_telemetry = persist_raw
+        if st.button("Validate Serial Packet", type="primary"):
+            ok, message, parsed = parse_serial_payload(packet)
+            if ok:
+                st.success(f"Packet valid ({message}).")
+                st.json(parsed)
+            else:
+                st.error(f"Packet rejected: {message}")
+    with example_col:
+        render_section("ESP32 sample packet", f"{config.HARDWARE_TARGET_HZ} Hz target")
+        st.code(json.dumps(PROTOCOL_SCHEMA_EXAMPLE, indent=2), language="json")
 
+with storage_tab:
+    render_section("Local recordings")
+    st.session_state.persist_telemetry = st.toggle(
+        "Store raw sensor samples", value=st.session_state.persist_telemetry, key="settings_persist_toggle"
+    )
+    st.caption("Raw samples are saved alongside classified windows and alerts in the local SQLite database.")
+    with st.container(horizontal=True, gap="small"):
         st.download_button(
-            label="Download SQLite Database Backup (.db)",
-            data=db.create_backup_bytes(),
-            file_name=f"safestep_backup_{datetime.now().strftime('%Y%m%d_%H%M%S')}.db",
+            "Download database backup",
+            db.create_backup_bytes(),
+            file_name=f"safestep_backup_{datetime.now():%Y%m%d_%H%M%S}.db",
             mime="application/octet-stream",
-            icon=":material/backup:",
-            width="stretch",
         )
         if config.SAMPLE_DATA_PATH.exists():
             st.download_button(
-                label="Download Synthetic Sample Dataset (.csv)",
-                data=config.SAMPLE_DATA_PATH.read_bytes(),
+                "Download sample data",
+                config.SAMPLE_DATA_PATH.read_bytes(),
                 file_name="sample_sensor_data.csv",
                 mime="text/csv",
-                icon=":material/table_view:",
-                width="stretch",
             )
-
-with col_hw:
-    with st.container(border=True):
-        st.markdown("#### ESP32 PySerial Port Configuration")
-        ports = list_available_ports()
-        port_options = [p["device"] for p in ports] if ports else []
-
-        c_p1, c_p2 = st.columns([1.4, 1.0])
-        with c_p1:
-            if port_options:
-                selected_port = st.selectbox(
-                    "Detected Serial COM Ports",
-                    options=port_options,
-                    format_func=lambda dev: next(f"{p['device']} — {p['description']}" for p in ports if p["device"] == dev),
-                    key="hw_port_select",
-                )
-            else:
-                selected_port = st.text_input(
-                    "COM Port (No physical ports detected)",
-                    value="COM3",
-                    key="hw_port_manual",
-                )
-        with c_p2:
-            baud = st.selectbox("Baud Rate", [9600, 57600, 115200, 230400, 921600], index=2, key="hw_baud_select")
-
-        b1, b2, b3 = st.columns(3)
-        with b1:
-            if st.button("Connect Serial", type="primary", icon=":material/cable:", width="stretch"):
-                ok, msg = sm.serial_client.connect(selected_port, int(baud))
-                if ok:
-                    st.success(msg)
-                else:
-                    st.error(msg)
-        with b2:
-            if st.button("Disconnect", icon=":material/link_off:", width="stretch"):
-                sm.serial_client.disconnect()
-                st.info("Serial port disconnected.")
-        with b3:
-            if st.button("Reconnect", icon=":material/refresh:", width="stretch"):
-                ok, msg = sm.serial_client.reconnect()
-                if ok:
-                    st.success(msg)
-                else:
-                    st.error(msg)
-
-        st.caption(
-            f"Port Status: **{sm.connection_status_label()}** | "
-            f"Valid Packets: {sm.serial_client.packets_received} | Invalid: {sm.serial_client.packets_invalid}"
-        )
-
-    with st.container(border=True):
-        st.markdown("#### ESP32 Serial Protocol & Packet Parser Tester")
-        st.caption("Expected JSON packet structure from ESP32 (50 Hz target):")
-        st.code(json.dumps(PROTOCOL_SCHEMA_EXAMPLE, indent=2), language="json")
-
-        test_pkt = st.text_input(
-            "Test incoming serial line (JSON or 9-column CSV)",
-            value=json.dumps(PROTOCOL_SCHEMA_EXAMPLE),
-            key="hw_test_pkt_input",
-        )
-        if st.button("Validate Serial Packet", icon=":material/check_circle:"):
-            ok, msg, parsed = parse_serial_payload(test_pkt)
-            if ok:
-                st.success(f"Packet valid ({msg}):")
-                st.json(parsed)
-            else:
-                st.error(f"Packet rejected: {msg}")

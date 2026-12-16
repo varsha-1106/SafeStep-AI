@@ -112,9 +112,23 @@ h1, h2, h3 { letter-spacing: -0.01em; }
 .ss-strip-line { font-size: 13px; color: var(--ss-text); flex: 1; min-width: 220px; }
 .ss-strip-meta { font-size: 12px; color: var(--ss-muted); }
 
+/* Secondary pages */
+.ss-page-heading { padding: 18px 0 9px; }
+.ss-page-heading h1 { margin: 0; padding: 0; font-size: clamp(30px, 4vw, 42px);
+  line-height: 1.08; letter-spacing: -0.045em; font-weight: 650; overflow-wrap: anywhere; }
+.ss-page-heading p { margin: 10px 0 0; color: #a5abb5; max-width: 68ch; line-height: 1.55; }
+.ss-readouts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 135px), 1fr));
+  gap: 1px; border-block: 1px solid var(--ss-line); }
+.ss-readouts div { display: flex; flex-direction: column; gap: 4px; min-width: 0;
+  padding: 12px 14px; border-inline-start: 1px solid var(--ss-line); }
+.ss-readouts dt { order: 2; color: #a5abb5; font-size: 12px; }
+.ss-readouts dd { margin: 0; color: var(--ss-text); font-size: 19px; font-weight: 600;
+  font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.stHtml dl.ss-readouts { margin: 0 0 4px; padding-inline: 0 !important; }
+
 /* Section heading */
 .ss-section { display:flex; justify-content:space-between; align-items:baseline; margin: 8px 0 -2px; }
-.ss-section h4 { margin:0; padding:0; font-size: 15px; font-weight: 600; color: var(--ss-text); }
+.ss-section h2 { margin:0; padding:0; font-size: 15px; font-weight: 600; color: var(--ss-text); }
 .ss-section span { font-size: 12px; color: var(--ss-muted); }
 </style>
 """
@@ -155,7 +169,20 @@ def render_top_header(
 
 def render_section(title: str, hint: str = "") -> None:
     hint_html = f"<span>{html.escape(hint)}</span>" if hint else ""
-    st.html(f'<div class="ss-section"><h4>{html.escape(title)}</h4>{hint_html}</div>')
+    st.html(f'<div class="ss-section"><h2>{html.escape(title)}</h2>{hint_html}</div>')
+
+
+def render_page_heading(title: str, description: str = "") -> None:
+    detail = f"<p>{html.escape(description)}</p>" if description else ""
+    st.html(f'<header class="ss-page-heading"><h1>{html.escape(title)}</h1>{detail}</header>')
+
+
+def render_readouts(*items: tuple[str, str]) -> None:
+    readings = "".join(
+        f"<div><dt>{html.escape(label)}</dt><dd>{html.escape(value)}</dd></div>"
+        for label, value in items
+    )
+    st.html(f'<dl class="ss-readouts">{readings}</dl>')
 
 
 def _meter(fraction: float, gate: float | None, color: str) -> str:
