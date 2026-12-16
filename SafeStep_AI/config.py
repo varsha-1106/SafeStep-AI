@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -10,7 +11,8 @@ MODELS_DIR = BASE_DIR / "models"
 DATABASE_DIR = BASE_DIR / "database"
 ASSETS_DIR = BASE_DIR / "assets"
 
-DB_PATH = DATA_DIR / "safestep_ai.db"
+# SAFESTEP_DB_PATH lets a demo or browser check run against a scratch copy of the database.
+DB_PATH = Path(os.environ.get("SAFESTEP_DB_PATH") or DATA_DIR / "safestep_ai.db")
 SCHEMA_PATH = DATABASE_DIR / "schema.sql"
 MODEL_PATH = MODELS_DIR / "random_forest_model.joblib"
 MODEL_METADATA_PATH = MODELS_DIR / "model_metadata.json"

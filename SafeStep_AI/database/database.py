@@ -20,8 +20,9 @@ def _now_iso() -> str:
 class DatabaseManager:
     """Thread-safe SQLite manager with schema bootstrap and CRUD methods."""
 
-    def __init__(self, db_path: Path | str = config.DB_PATH) -> None:
-        self.db_path = Path(db_path)
+    def __init__(self, db_path: Path | str | None = None) -> None:
+        # Resolve the path at call time so tests can point config.DB_PATH at a temporary file.
+        self.db_path = Path(config.DB_PATH if db_path is None else db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.initialize_database()
 

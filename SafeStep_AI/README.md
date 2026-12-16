@@ -120,6 +120,42 @@ SafeStep_AI/
    ```bash
    streamlit run app.py
    ```
+   To demo without touching `data/safestep_ai.db`, point the app at a copy:
+   ```bash
+   cp data/safestep_ai.db /tmp/demo.db
+   SAFESTEP_DB_PATH=/tmp/demo.db streamlit run app.py
+   ```
+
+6. **(Only when changing the 3D views) rebuild the bundle and run the JS checks:**
+   ```bash
+   cd frontend
+   npm install
+   npm run build   # writes ../assets/safestep_view.bundle.js
+   npm test
+   ```
+
+---
+
+## Dashboard design
+
+The dashboard follows the calm dark style of wearable apps such as Oura and Whoop, with Linear-style chrome:
+
+- **One hero status:** Normal, Uncertain or Slip risk, with one sentence and three meters in words:
+  slip risk against its 60% gate, model confidence against its 70% gate, and risky windows in a row (3 needed).
+- **One 3D stage** beside the hero, with a **Shoe view / Walker view** switch in the toolbar.
+- **Exact numbers live under Details:** Trend, Pressure, Motion, Why this status and History tabs.
+- **Colour only means state:** green NORMAL, amber UNCERTAIN, red RISK CONFIRMED.
+- **Preview a state** (toolbar) pushes a scripted Normal, Uncertain or Near-slip window through the real model,
+  risk engine and alert cooldown, for demos.
+
+| State | Shoe view | Walker view |
+|---|---|---|
+| NORMAL | Heel-to-toe roll, green halo | Normal walk, green halo |
+| UNCERTAIN | Amber vibration rings, "Haptic pulse" | Slower, cautious walk, amber ring at the right foot, "Haptic pulse" |
+| RISK CONFIRMED | Near-slip slide, then caught; red alert above the shoe | Stumble-and-catch (never a fall), red alert above the head, then a careful walk |
+
+The 3D source is in `frontend/` (three.js). Models are in `static/models/`, served by Streamlit static serving.
+Sources and licenses are in [`assets/CREDITS.md`](assets/CREDITS.md).
 
 ---
 

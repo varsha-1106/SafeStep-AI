@@ -99,3 +99,10 @@ class AlertManager:
         }
         self.last_simulated_vibration = result
         return result
+
+    def cooldown_remaining(self, user_id: int) -> float:
+        """Seconds left before another alarm can be raised for this user."""
+        last_ts = self._last_alert_ts_by_user.get(int(user_id), 0.0)
+        if last_ts <= 0.0:
+            return 0.0
+        return max(0.0, self.cooldown_seconds - (time.monotonic() - last_ts))

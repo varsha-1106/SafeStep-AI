@@ -1,0 +1,97 @@
+"""Shoe view and Walker view: one Three.js component driven by the simulated state.
+
+Source: frontend/*.mjs, bundled to assets/safestep_view.bundle.js (`npm run build` in frontend/).
+Models are served by Streamlit static serving from static/models/ (see assets/CREDITS.md).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import streamlit as st
+
+_BUNDLE = Path(__file__).resolve().parents[1] / "assets" / "safestep_view.bundle.js"
+_CSS = ":host { display: block; height: 100%; }"
+VIEWS = {"Shoe view": "shoe", "Walker view": "walker"}
+
+
+def _component_js() -> str:
+    if not _BUNDLE.is_file():
+        return (
+            "export default function (component) {\n"
+            "  const note = document.createElement('p');\n"
+            "  note.textContent = '3D view bundle is missing. Run npm run build in frontend/.';\n"
+            "  component.parentElement.append(note);\n"
+            "}\n"
+        )
+    # A leading comment keeps this an inline module rather than a file path.
+    return "/* SafeStep 3D views */\n" + _BUNDLE.read_text(encoding="utf-8")
+
+
+_JS = _component_js()
+_COMPONENT = None
+
+
+def _component():
+    """Register on the active Streamlit runtime. Each AppTest run has its own registry."""
+    global _COMPONENT
+    from streamlit.runtime import Runtime
+
+    if Runtime.exists():
+        registry = Runtime.instance().bidi_component_registry
+        if registry.get("safestep_view") is None or _COMPONENT is None:
+            _COMPONENT = st.components.v2.component("safestep_view", js=_JS, css=_CSS)
+    elif _COMPONENT is None:
+        _COMPONENT = st.components.v2.component("safestep_view", js=_JS, css=_CSS)
+    return _COMPONENT
+
+
+def _static_url(name: str) -> str:
+    base = (st.get_option("server.baseUrlPath") or "").strip("/")
+    prefix = f"/{base}" if base else ""
+    return f"{prefix}/app/static/models/{name}"
+
+
+def _number(sample: dict[str, Any] | None, key: str, default: float = 0.0) -> float:
+    if not sample or sample.get(key) is None:
+        return default
+    return float(sample[key])
+
+
+def render_gait_view(
+    sample: dict[str, Any] | None,
+    decision: Any,
+    scenario: str,
+    *,
+    view: str,
+    key: str,
+    height: int = 520,
+) -> None:
+    """Draw the shoe or the walker for the current simulated window."""
+    status = "IDLE"
+    if decision is not None and getattr(decision, "decision_status", None):
+        status = str(decision.decision_status)
+    alert = st.session_state.get("last_alert_event") or {}
+    _component()(
+        key=key,
+        width="stretch",
+        height=height,
+        data={
+            "view_id": key,
+            "view": view if view in VIEWS.values() else "shoe",
+            "status": status,
+            "alarm_id": alert.get("alert_id") if status == "RISK CONFIRMED" else None,
+            "scenario": scenario or "Normal Walking",
+            "heel": _number(sample, "heel"),
+            "mid": _number(sample, "mid"),
+            "toe": _number(sample, "toe"),
+            "ax": _number(sample, "ax"),
+            "ay": _number(sample, "ay"),
+            "az": _number(sample, "az", 9.81),
+            "gx": _number(sample, "gx"),
+            "gy": _number(sample, "gy"),
+            "gz": _number(sample, "gz"),
+            "assets": {"shoe": _static_url("sneaker.glb"), "walker": _static_url("xbot.glb")},
+        },
+    )

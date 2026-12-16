@@ -1,4 +1,4 @@
-"""Module 12: Searchable Alert History, Acknowledgement, CSV Export & Session Reports."""
+"""Alert history. Same control bar, gait status, and plantar pressure as the dashboard."""
 
 from __future__ import annotations
 
@@ -13,14 +13,29 @@ from modules.report_generator import (
     generate_session_report_markdown,
     predictions_to_csv_bytes,
 )
+from modules.sensor_manager import SensorManager
 from utils.helpers import get_active_user, get_ai_model, get_database
+from utils.monitor_layout import refresh_monitor_view, render_gait_focus, render_simulation_control_bar
 
 db = get_database()
 model = get_ai_model()
 users = db.list_users()
 active_user = get_active_user()
+sm: SensorManager = st.session_state.sensor_manager
 
-st.subheader("Alert History & Report Generation", icon=":material/notifications_active:")
+render_simulation_control_bar(start_key="alert_start_btn", stop_key="alert_stop_btn", step_key="alert_step_btn")
+
+
+@st.fragment(run_every="1.25s" if sm.is_monitoring else None)
+def render_alert_status() -> None:
+    _df, prediction, decision = refresh_monitor_view()
+    render_gait_focus(decision, prediction)
+
+
+render_alert_status()
+
+st.markdown("**Alert history**")
+st.caption("Logged alerts use the same status words. A saved alert is RISK CONFIRMED.")
 
 with st.container(border=True):
     f1, f2, f3, f4 = st.columns([1.2, 1.0, 1.0, 1.2])
@@ -102,10 +117,10 @@ with st.container(border=True):
 
 if alerts:
     df_alerts = pd.DataFrame(alerts)
-    df_alerts["Status"] = df_alerts["acknowledged"].map({1: "Acknowledged", 0: "Active"})
+    df_alerts["Acknowledgement"] = df_alerts["acknowledged"].map({1: "Acknowledged", 0: "Active"})
     display_cols = [
         "alert_id", "user_name", "timestamp", "source_mode", "severity",
-        "risk_score", "confidence", "decision_status", "heel", "mid", "toe", "Status",
+        "risk_score", "confidence", "decision_status", "heel", "mid", "toe", "Acknowledgement",
     ]
     st.dataframe(
         df_alerts[display_cols].rename(
@@ -117,7 +132,7 @@ if alerts:
                 "severity": "Severity",
                 "risk_score": "Risk (%)",
                 "confidence": "Confidence (%)",
-                "decision_status": "Decision",
+                "decision_status": "Gait status",
                 "heel": "Heel (kPa)",
                 "mid": "Mid (kPa)",
                 "toe": "Toe (kPa)",
@@ -139,4 +154,4 @@ if alerts:
                     st.success(f"Alert #{ack_id} marked as acknowledged.")
                     st.rerun()
 else:
-    st.info("No alert records match the current filters. Run abnormal gait confirmation on the AI Detection page to generate alerts.", icon=":material/notifications_off:")
+    st.info("No alerts match these filters. Confirm a risk window on AI & Hazard Detection to log RISK CONFIRMED.", icon=":material/notifications_off:")

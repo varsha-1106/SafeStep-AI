@@ -21,14 +21,10 @@ def test_app_startup_and_all_pages_render(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "ui_render_test.db")
     st.cache_resource.clear()
 
-    # TEST 1: Startup on Login & User Access
-    at = AppTest.from_file(str(ROOT_DIR / "app.py"), default_timeout=15).run()
+    # Opens on the demo dashboard, with no sign-in gate.
+    at = AppTest.from_file(str(ROOT_DIR / "app.py"), default_timeout=20).run()
     assert not at.exception
-
-    # Enter as Demo User
-    at.button(key="demo_btn_1").click().run()
-    assert not at.exception
-    assert at.session_state["logged_in"] is True
+    assert any(b.key == "dash_step" for b in at.button)
 
     # Navigate across every single page and verify zero uncaught exceptions
     page_paths = [
@@ -52,8 +48,7 @@ def test_ui_interactive_workflows(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "ui_workflow_test.db")
     st.cache_resource.clear()
 
-    at = AppTest.from_file(str(ROOT_DIR / "app.py"), default_timeout=15).run()
-    at.button(key="demo_btn_1").click().run()
+    at = AppTest.from_file(str(ROOT_DIR / "app.py"), default_timeout=20).run()
     assert not at.exception
 
     # TEST 3 & 4: Dashboard Step Window + charts

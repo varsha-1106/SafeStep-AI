@@ -15,7 +15,9 @@ from database.database import DatabaseManager
 from modules.adaptive_fit import recommend_adjustment_state
 from modules.alert_system import AlertManager
 from modules.ai_model import SlipRiskModel
+from modules.gait_analysis import annotate_decision, prepare_gait
 from modules.risk_engine import RiskDecision, RiskDecisionEngine
+from utils.demo_alarm import record_window_outcome
 from modules.sensor_manager import SensorManager
 
 
@@ -39,8 +41,6 @@ def init_session_state() -> None:
 
     if "app_start_mono" not in st.session_state:
         st.session_state.app_start_mono = time.monotonic()
-    if "logged_in" not in st.session_state:
-        st.session_state.logged_in = False
     if "active_user_id" not in st.session_state:
         users = db.list_users()
         st.session_state.active_user_id = users[0]["user_id"] if users else None
@@ -65,6 +65,10 @@ def init_session_state() -> None:
         st.session_state.last_decision = None
     if "last_alert_event" not in st.session_state:
         st.session_state.last_alert_event = None
+    if "last_alarm_raised" not in st.session_state:
+        st.session_state.last_alarm_raised = False
+    if "played_alarm_id" not in st.session_state:
+        st.session_state.played_alarm_id = None
     if "persist_telemetry" not in st.session_state:
         st.session_state.persist_telemetry = True
 
@@ -119,8 +123,10 @@ def run_live_pipeline_step(batch_size: int = 10, log_to_db: bool = True) -> tupl
         calibration=calibration,
         sampling_hz=sm.simulator.sampling_hz,
     )
+    prepare_gait(prediction, window_df, sm.simulator.sampling_hz, history_df=df)
     risk_engine: RiskDecisionEngine = st.session_state.risk_engine
     decision = risk_engine.evaluate(uid, prediction)
+    annotate_decision(decision, prediction)
 
     scenario_label = str(window_df["scenario"].iloc[-1]) if "scenario" in window_df.columns else sm.simulator.scenario
     if log_to_db:
@@ -149,10 +155,7 @@ def run_live_pipeline_step(batch_size: int = 10, log_to_db: bool = True) -> tupl
         serial_client=sm.serial_client,
     )
 
-    st.session_state.last_prediction = prediction
-    st.session_state.last_decision = decision
-    if alert_event is not None:
-        st.session_state.last_alert_event = alert_event
+    record_window_outcome(prediction, decision, alert_event)
 
     return df, prediction, decision
 
@@ -170,18 +173,25 @@ def format_uptime(start_mono: float) -> str:
 # Plotly Dark Industrial Chart Builders
 # ----------------------------------------------------------------------
 def _apply_dark_layout(fig: go.Figure, title: str, y_title: str, height: int = 300) -> go.Figure:
+    """Quiet chart chrome: no plot background, faint grid, legend top-left, title only when given."""
     fig.update_layout(
-        title=dict(text=title, font=dict(size=14, color="#F1F5F9")),
+        title=dict(text=title, font=dict(size=13, color="#C9CDD3"), x=0, xanchor="left") if title else None,
         height=height,
-        margin=dict(l=48, r=18, t=42, b=36),
+        margin=dict(l=64, r=12, t=40 if title else 28, b=28),
         paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="#0F172A",
-        font=dict(color="#CBD5E1", size=12),
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1.0, font=dict(size=11)),
-        xaxis=dict(gridcolor="#1E293B", zerolinecolor="#1E293B", title="Sample Index"),
-        yaxis=dict(gridcolor="#1E293B", zerolinecolor="#1E293B", title=y_title),
+        plot_bgcolor="rgba(0,0,0,0)",
+        font=dict(family="Inter, system-ui, sans-serif", color="#8B9098", size=11),
+        legend=dict(orientation="h", yanchor="bottom", y=1.0, xanchor="right", x=1.0, font=dict(size=11), bgcolor="rgba(0,0,0,0)"),
+        hoverlabel=dict(bgcolor="#171A1F", bordercolor="#2A2E35", font=dict(color="#E6E8EB")),
+        xaxis=dict(gridcolor="rgba(255,255,255,0.04)", zeroline=False, showline=False, title=None, ticks=""),
+        yaxis=dict(gridcolor="rgba(255,255,255,0.06)", zeroline=False, showline=False, title=dict(text=y_title, font=dict(size=11)), ticks=""),
     )
     return fig
+
+
+# One colour per channel, used in every chart and in the 3D insole map legend.
+CHANNEL_COLORS = {"heel": "#60A5FA", "mid": "#2DD4BF", "toe": "#C084FC"}
+AXIS_COLORS = ["#60A5FA", "#2DD4BF", "#C084FC"]
 
 
 def plot_pressure_channels(df: pd.DataFrame, normalized: bool = False, height: int = 300) -> go.Figure:
@@ -193,10 +203,10 @@ def plot_pressure_channels(df: pd.DataFrame, normalized: bool = False, height: i
     cols = [("heel_norm", "Heel (Norm)") if normalized else ("heel", "Heel (kPa)"),
             ("mid_norm", "Mid-Foot (Norm)") if normalized else ("mid", "Mid-Foot (kPa)"),
             ("toe_norm", "Toe (Norm)") if normalized else ("toe", "Toe (kPa)")]
-    colors = ["#3B82F6", "#06B6D4", "#10B981"]
+    colors = [CHANNEL_COLORS["heel"], CHANNEL_COLORS["mid"], CHANNEL_COLORS["toe"]]
 
     for (col, label), color in zip(cols, colors):
-        fig.add_trace(go.Scatter(x=x, y=df[col], mode="lines", name=label, line=dict(color=color, width=2.2)))
+        fig.add_trace(go.Scatter(x=x, y=df[col], mode="lines", name=label, line=dict(color=color, width=1.8, shape="spline")))
 
     y_title = "Normalized (0-1)" if normalized else "Pressure (kPa)"
     return _apply_dark_layout(fig, "Three-Channel FSR Plantar Pressure", y_title, height=height)
@@ -208,11 +218,11 @@ def plot_imu_accel(df: pd.DataFrame, height: int = 290) -> go.Figure:
         return _apply_dark_layout(fig, "Accelerometer (Waiting for Telemetry)", "m/s²", height=height)
     x = list(range(len(df)))
     for col, label, color in [
-        ("ax", "Accel X", "#3B82F6"),
-        ("ay", "Accel Y", "#06B6D4"),
-        ("az", "Accel Z", "#F59E0B"),
+        ("ax", "Accel X", AXIS_COLORS[0]),
+        ("ay", "Accel Y", AXIS_COLORS[1]),
+        ("az", "Accel Z", AXIS_COLORS[2]),
     ]:
-        fig.add_trace(go.Scatter(x=x, y=df[col], mode="lines", name=label, line=dict(color=color, width=2)))
+        fig.add_trace(go.Scatter(x=x, y=df[col], mode="lines", name=label, line=dict(color=color, width=1.6)))
     return _apply_dark_layout(fig, "MPU6050 Linear Acceleration (m/s²)", "m/s²", height=height)
 
 
@@ -222,11 +232,11 @@ def plot_imu_gyro(df: pd.DataFrame, height: int = 290) -> go.Figure:
         return _apply_dark_layout(fig, "Gyroscope (Waiting for Telemetry)", "rad/s", height=height)
     x = list(range(len(df)))
     for col, label, color in [
-        ("gx", "Gyro X", "#8B5CF6"),
-        ("gy", "Gyro Y", "#06B6D4"),
-        ("gz", "Gyro Z", "#10B981"),
+        ("gx", "Gyro X", AXIS_COLORS[0]),
+        ("gy", "Gyro Y", AXIS_COLORS[1]),
+        ("gz", "Gyro Z", AXIS_COLORS[2]),
     ]:
-        fig.add_trace(go.Scatter(x=x, y=df[col], mode="lines", name=label, line=dict(color=color, width=2)))
+        fig.add_trace(go.Scatter(x=x, y=df[col], mode="lines", name=label, line=dict(color=color, width=1.6)))
     return _apply_dark_layout(fig, "MPU6050 Angular Velocity (rad/s)", "rad/s", height=height)
 
 
@@ -283,12 +293,28 @@ def plot_foot_pressure_map(heel: float, mid: float, toe: float, height: int = 34
             )
         )
 
+    total_pressure = float(heel + mid + toe)
+    if total_pressure >= 30.0:
+        cop = (float(toe) - float(heel)) / (total_pressure + 10.0)
+        cop_y = 0.50 + max(-1.0, min(1.0, cop)) * 0.29
+        fig.add_trace(
+            go.Scatter(
+                x=[0.49],
+                y=[cop_y],
+                mode="markers",
+                marker=dict(size=14, color="#F8FAFC", symbol="diamond", line=dict(color="#0F172A", width=2)),
+                name="Centre of pressure",
+                hovertemplate=f"Centre of pressure {cop:+.2f}<extra></extra>",
+                showlegend=False,
+            )
+        )
+
     fig.update_layout(
         title=dict(text="Plantar Pressure Distribution Map", font=dict(size=14, color="#F1F5F9")),
         height=height,
         margin=dict(l=16, r=16, t=42, b=16),
         paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="#0F172A",
+        plot_bgcolor="rgba(0,0,0,0)",
         xaxis=dict(range=[0, 1], showgrid=False, zeroline=False, showticklabels=False),
         yaxis=dict(range=[0, 1.02], showgrid=False, zeroline=False, showticklabels=False),
     )
@@ -385,7 +411,7 @@ def plot_shoe_schematic(
         height=height,
         margin=dict(l=16, r=16, t=44, b=24),
         paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="#0F172A",
+        plot_bgcolor="rgba(0,0,0,0)",
         showlegend=False,
         xaxis=dict(range=[0.0, 1.02], showgrid=False, zeroline=False, showticklabels=False),
         yaxis=dict(range=[0.0, 0.90], showgrid=False, zeroline=False, showticklabels=False),
@@ -403,20 +429,20 @@ def plot_risk_trend(pred_df: pd.DataFrame, risk_threshold: float = 0.60, height:
     fig.add_trace(
         go.Scatter(
             x=x, y=ordered["risk_prob"] * 100.0,
-            mode="lines+markers", name="Slip-Risk (%)",
-            line=dict(color="#EF4444", width=2.2), marker=dict(size=5),
+            mode="lines+markers", name="Slip risk",
+            line=dict(color="#F87171", width=2, shape="spline"), marker=dict(size=4),
         )
     )
     fig.add_trace(
         go.Scatter(
             x=x, y=ordered["confidence"] * 100.0,
-            mode="lines", name="Model Confidence (%)",
-            line=dict(color="#38BDF8", width=1.8, dash="dot"),
+            mode="lines", name="Confidence",
+            line=dict(color="#8B9098", width=1.4, dash="dot"),
         )
     )
-    fig.add_hline(y=risk_threshold * 100.0, line_dash="dash", line_color="#F59E0B", annotation_text="Risk Threshold")
-    fig = _apply_dark_layout(fig, "Slip-Risk & Confidence Trend (Recent Windows)", "Percentage (%)", height=height)
-    fig.update_yaxes(range=[0, 105])
+    fig.add_hline(y=risk_threshold * 100.0, line_dash="dash", line_width=1, line_color="rgba(251,191,36,0.6)", annotation_text="Risk gate", annotation_font_color="#FBBF24", annotation_font_size=11)
+    fig = _apply_dark_layout(fig, "Slip risk and confidence, recent windows", "", height=height)
+    fig.update_yaxes(range=[0, 105], ticksuffix="%")
     return fig
 
 
@@ -439,7 +465,7 @@ def plot_confusion_matrix(cm: list[list[int]], height: int = 300) -> go.Figure:
         height=height,
         margin=dict(l=60, r=20, t=44, b=40),
         paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="#0F172A",
+        plot_bgcolor="rgba(0,0,0,0)",
         font=dict(color="#CBD5E1", size=12),
     )
     return fig

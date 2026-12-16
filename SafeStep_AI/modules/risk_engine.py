@@ -140,3 +140,70 @@ class RiskDecisionEngine:
             ),
             should_trigger_alert=False,
         )
+
+
+def explain_alarm_outcome(
+    decision: RiskDecision,
+    *,
+    alarm_raised: bool,
+    cooldown_remaining: float,
+    confidence_threshold: float,
+    risk_threshold: float,
+    cooldown_seconds: float,
+    gait_note: str = "",
+) -> str:
+    """Plain reason for this window, using the same gates as evaluate()."""
+    score = decision.risk_score
+    confidence = decision.confidence_pct
+    count = decision.consecutive_count
+    required = decision.required_consecutive
+    conf_pct = confidence_threshold * 100.0
+    risk_pct = risk_threshold * 100.0
+
+    if decision.decision_status == "NORMAL":
+        reason = (
+            f"No alarm. Risk score is {score:.1f}%, below the {risk_pct:.0f}% threshold. "
+            f"Confidence is {confidence:.1f}%."
+        )
+    elif decision.decision_status == "UNCERTAIN" and confidence < conf_pct:
+        reason = (
+            f"No alarm. Confidence is {confidence:.1f}%, below the {conf_pct:.0f}% threshold, "
+            f"so the state is UNCERTAIN."
+        )
+    elif decision.decision_status == "UNCERTAIN":
+        reason = (
+            f"No alarm. Risk score is {score:.1f}%, at or above the {risk_pct:.0f}% threshold, "
+            f"and confidence is {confidence:.1f}%. "
+            f"The count is {count} of {required}. "
+            f"Risk must hold for {required} windows before RISK CONFIRMED."
+        )
+    elif decision.decision_status != "RISK CONFIRMED":
+        reason = f"No alarm. Confidence is {confidence:.1f}% and risk score is {score:.1f}%."
+    elif alarm_raised:
+        reason = (
+            f"Alarm raised. Risk score is {score:.1f}%, at or above {risk_pct:.0f}%. "
+            f"Confidence is {confidence:.1f}%, at or above {conf_pct:.0f}%. "
+            f"The risk held for {count} of {required} windows. "
+            f"The shoe alert is the VIBRATE command. "
+            f"The alarm will not repeat for {cooldown_seconds:.0f} seconds."
+        )
+    else:
+        remaining = max(0.0, float(cooldown_remaining))
+        if remaining > 0:
+            reason = (
+                f"No new alarm. Risk is still confirmed: score {score:.1f}%, "
+                f"confidence {confidence:.1f}%, {count} of {required} windows. "
+                f"The {cooldown_seconds:.0f} second cooldown has {remaining:.0f} seconds left, "
+                f"so the alarm does not repeat on this sample."
+            )
+        else:
+            reason = (
+                f"No new alarm on this sample. Risk is still confirmed: score {score:.1f}%, "
+                f"confidence {confidence:.1f}%, {count} of {required} windows. "
+                f"The {cooldown_seconds:.0f} second cooldown has elapsed, so the next confirmed window can raise the alarm."
+            )
+
+    note = gait_note.strip()
+    if note:
+        return f"{reason} {note}"
+    return reason

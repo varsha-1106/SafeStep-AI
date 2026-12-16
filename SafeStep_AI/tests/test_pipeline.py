@@ -20,7 +20,8 @@ from modules.calibration import run_simulated_calibration
 from modules.hardware_serial import parse_serial_payload
 from modules.preprocessing import preprocess_window
 from modules.report_generator import alerts_to_csv_bytes
-from modules.risk_engine import RiskDecisionEngine
+from modules.gait_analysis import analyse_gait
+from modules.risk_engine import RiskDecisionEngine, explain_alarm_outcome
 from modules.sensor_simulator import SensorSimulator
 
 
@@ -85,6 +86,61 @@ def test_end_to_end_pipeline_and_persistence(tmp_path: Path) -> None:
     assert dec_uncertain.decision_status == "UNCERTAIN"
     assert dec_uncertain.indicator_color == "AMBER"
     assert dec_uncertain.should_trigger_alert is False
+    uncertain_reason = explain_alarm_outcome(
+        dec_uncertain,
+        alarm_raised=False,
+        cooldown_remaining=0.0,
+        confidence_threshold=0.70,
+        risk_threshold=0.60,
+        cooldown_seconds=8.0,
+    )
+    assert uncertain_reason.startswith("No alarm.")
+    assert "70%" in uncertain_reason
+    assert "UNCERTAIN" in uncertain_reason
+
+    gait_sim = SensorSimulator(seed=42, sampling_hz=20)
+    gait_sim.set_user_gait_profile(uid1, u1["foot_length_mm"])
+    normal_long = preprocess_window(gait_sim.next_batch(count=160, scenario="Normal Walking"))
+    normal_gait = analyse_gait(normal_long.tail(config.WINDOW_SIZE_SAMPLES), sampling_hz=20, history_df=normal_long)
+    assert normal_gait["dominant_phase"] in (
+        "Initial Contact",
+        "Foot Flat",
+        "Mid-Stance",
+        "Heel Lift",
+        "Toe Off",
+        "Swing",
+    )
+    assert "Gait phase" in normal_gait["sentence"]
+    assert "Centre of pressure" in normal_gait["sentence"]
+    assert normal_gait["cadence_per_min"] is not None
+    noted_reason = explain_alarm_outcome(
+        dec_normal,
+        alarm_raised=False,
+        cooldown_remaining=0.0,
+        confidence_threshold=0.70,
+        risk_threshold=0.60,
+        cooldown_seconds=8.0,
+        gait_note=normal_gait["sentence"],
+    )
+    assert noted_reason.startswith("No alarm.")
+    assert "Gait phase" in noted_reason
+    assert "Centre of pressure" in noted_reason
+
+    unusual_long = preprocess_window(gait_sim.next_batch(count=160, scenario="Unusual Pressure Distribution"))
+    unusual_gait = analyse_gait(unusual_long, sampling_hz=20)
+    assert unusual_gait["cop_direction"] == "toward the toe"
+    assert unusual_gait["dominant_phase"] in ("Toe Off", "Heel Lift")
+    assert "shifted toward the toe" in unusual_gait["sentence"]
+
+    replay = SensorSimulator(seed=7, sampling_hz=20)
+    replay.set_replay(True)
+    recorded = replay.next_batch(count=160, scenario="Normal Walking")
+    looped = replay.next_batch(count=5, scenario="Normal Walking")
+    for key in ("heel", "mid", "toe", "ax", "ay", "az", "gx", "gy", "gz"):
+        assert looped[0][key] == recorded[0][key]
+    replay.set_replay(False)
+    live = replay.next_batch(count=5, scenario="Normal Walking")
+    assert any(live[index][key] != looped[index][key] for index in range(5) for key in ("heel", "mid", "toe"))
 
     # TEST 9, 11, 12, 13: Abnormal gait -> consecutive risk confirmation -> alert event -> SQLite retrieval
     alert_mgr = AlertManager(db=db, cooldown_seconds=0.0)
@@ -104,6 +160,36 @@ def test_end_to_end_pipeline_and_persistence(tmp_path: Path) -> None:
     assert decisions[2].decision_status == "RISK CONFIRMED"
     assert decisions[2].indicator_color == "RED"
     assert decisions[2].should_trigger_alert is True
+    waiting_reason = explain_alarm_outcome(
+        decisions[0],
+        alarm_raised=False,
+        cooldown_remaining=0.0,
+        confidence_threshold=0.70,
+        risk_threshold=0.60,
+        cooldown_seconds=8.0,
+    )
+    assert "1 of 3" in waiting_reason
+    assert waiting_reason.startswith("No alarm.")
+    raised_reason = explain_alarm_outcome(
+        decisions[2],
+        alarm_raised=True,
+        cooldown_remaining=0.0,
+        confidence_threshold=0.70,
+        risk_threshold=0.60,
+        cooldown_seconds=8.0,
+    )
+    assert raised_reason.startswith("Alarm raised.")
+    assert "3 of 3" in raised_reason
+    held_reason = explain_alarm_outcome(
+        decisions[2],
+        alarm_raised=False,
+        cooldown_remaining=5.0,
+        confidence_threshold=0.70,
+        risk_threshold=0.60,
+        cooldown_seconds=8.0,
+    )
+    assert held_reason.startswith("No new alarm.")
+    assert "8 second cooldown" in held_reason
 
     alert_ev = alert_mgr.trigger_alert_if_confirmed(
         user_id=uid1,

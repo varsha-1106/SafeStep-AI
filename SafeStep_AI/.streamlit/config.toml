@@ -1,41 +1,43 @@
 [server]
 headless = true
+# Serves static/models/*.glb for the Shoe and Walker views at /app/static/...
+enableStaticServing = true
 
 [theme]
 base = "dark"
-primaryColor = "#2563EB"
-backgroundColor = "#0B0F17"
-secondaryBackgroundColor = "#111827"
-codeBackgroundColor = "#0F172A"
-textColor = "#F1F5F9"
-codeTextColor = "#E2E8F0"
-linkColor = "#38BDF8"
-borderColor = "#1E293B"
+primaryColor = "#6E7BF2"
+backgroundColor = "#0B0C0E"
+secondaryBackgroundColor = "#15171B"
+codeBackgroundColor = "#121418"
+textColor = "#E6E8EB"
+codeTextColor = "#C9CDD3"
+linkColor = "#9AA5FF"
+borderColor = "#22252B"
 showWidgetBorder = true
 showSidebarBorder = true
-baseRadius = "8px"
-buttonRadius = "6px"
+baseRadius = "10px"
+buttonRadius = "8px"
 linkUnderline = false
 
 font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
 headingFont = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@600;700&display=swap"
 codeFont = "'JetBrains Mono':https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap"
 baseFontSize = 14
-codeFontSize = "13px"
+codeFontSize = "12.5px"
 
-blueColor = "#3B82F6"
-greenColor = "#10B981"
-orangeColor = "#F59E0B"
-yellowColor = "#EAB308"
-redColor = "#EF4444"
-grayColor = "#94A3B8"
+blueColor = "#60A5FA"
+greenColor = "#34D399"
+orangeColor = "#FBBF24"
+yellowColor = "#FBBF24"
+redColor = "#F87171"
+grayColor = "#8B9098"
 
-chartCategoricalColors = ["#3B82F6", "#06B6D4", "#10B981", "#F59E0B", "#EF4444", "#8B5CF6", "#94A3B8"]
+chartCategoricalColors = ["#60A5FA", "#2DD4BF", "#C084FC", "#FBBF24", "#F87171", "#8B9098"]
 
 [theme.sidebar]
-backgroundColor = "#0E1420"
-secondaryBackgroundColor = "#162032"
-codeBackgroundColor = "#0B0F17"
-textColor = "#E2E8F0"
-borderColor = "#1E293B"
-primaryColor = "#2563EB"
+backgroundColor = "#0E0F12"
+secondaryBackgroundColor = "#15171B"
+codeBackgroundColor = "#0B0C0E"
+textColor = "#C9CDD3"
+borderColor = "#1C1F24"
+primaryColor = "#6E7BF2"

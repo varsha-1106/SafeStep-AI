@@ -1,0 +1,15 @@
+{
+  "name": "safestep-shoe-view",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "three": "0.170.0"
+  },
+  "scripts": {
+    "build": "esbuild main.mjs --bundle --format=esm --minify --legal-comments=none --outfile=../assets/safestep_view.bundle.js",
+    "test": "node shoe_pose.test.mjs && node gait_state.test.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

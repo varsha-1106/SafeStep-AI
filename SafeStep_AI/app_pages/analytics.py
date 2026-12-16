@@ -26,13 +26,17 @@ latest_train = db.get_latest_training_record()
 metrics_src = meta if meta else (latest_train or {})
 
 with st.container(border=True):
-    st.markdown("#### 1. Machine Learning Evaluation (Synthetic-Data Testing)")
+    st.markdown("#### 1. Synthetic-data results")
     c1, c2, c3, c4, c5 = st.columns(5)
-    c1.metric("Accuracy", f"{metrics_src.get('accuracy', 0.0) * 100:.2f}%")
-    c2.metric("Precision", f"{metrics_src.get('precision', metrics_src.get('precision_score', 0.0)) * 100:.2f}%")
-    c3.metric("Recall", f"{metrics_src.get('recall', metrics_src.get('recall_score', 0.0)) * 100:.2f}%")
-    c4.metric("F1-Score", f"{metrics_src.get('f1_score', 0.0) * 100:.2f}%")
-    c5.metric("Test Samples", str(metrics_src.get("n_test_samples", metrics_src.get("n_samples", 0))))
+    c1.metric("Synthetic test accuracy", f"{metrics_src.get('accuracy', 0.0) * 100:.2f}%")
+    c2.metric("Synthetic precision", f"{metrics_src.get('precision', metrics_src.get('precision_score', 0.0)) * 100:.2f}%")
+    c3.metric("Synthetic recall", f"{metrics_src.get('recall', metrics_src.get('recall_score', 0.0)) * 100:.2f}%")
+    c4.metric("Synthetic F1", f"{metrics_src.get('f1_score', 0.0) * 100:.2f}%")
+    c5.metric("Synthetic test samples", str(metrics_src.get("n_test_samples", metrics_src.get("n_samples", 0))))
+    st.caption(
+        "Synthetic-data results from held-out simulated subjects. Not a clinical validation. "
+        + str(metrics_src.get("validation_note") or "")
+    )
 
     col_cm, col_imp = st.columns(2)
     with col_cm:

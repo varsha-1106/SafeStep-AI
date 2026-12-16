@@ -26,6 +26,11 @@ class SensorSimulator:
         self.scenario = "Normal Walking"
         self.user_scale = 1.0  # slight user-specific gait amplitude factor
         self.user_cadence = 1.0
+        # Offline replay of one generated walk. Default generation is unchanged.
+        self.replay_enabled = False
+        self._recording: list[dict[str, Any]] = []
+        self._replay_pos = 0
+        self._replay_key: tuple[Any, ...] | None = None
 
     def set_scenario(self, scenario: str) -> None:
         if scenario not in config.SIMULATION_SCENARIOS:
@@ -40,8 +45,20 @@ class SensorSimulator:
         self.user_scale = float(np.clip(foot_length_mm / 265.0, 0.82, 1.18))
         self.user_cadence = 0.94 + ((int(user_id) % 5) * 0.03)
 
+    def set_replay(self, enabled: bool) -> None:
+        """Loop one recorded simulated walk for the current scenario. Stays on this laptop."""
+        enabled = bool(enabled)
+        if enabled != self.replay_enabled:
+            self._recording = []
+            self._replay_pos = 0
+            self._replay_key = None
+        self.replay_enabled = enabled
+
     def reset(self) -> None:
         self.step_index = 0
+        self._recording = []
+        self._replay_pos = 0
+        self._replay_key = None
 
     def _generate_sample_at(self, idx: int, timestamp: datetime, scenario: str) -> dict[str, Any]:
         dt = 1.0 / self.sampling_hz
@@ -161,10 +178,50 @@ class SensorSimulator:
             "gz": round(gz_v, 4),
         }
 
+    def _replay_key_for(self, scenario: str) -> tuple[Any, ...]:
+        return (scenario, int(self.sampling_hz), round(self.user_cadence, 3), round(self.user_scale, 3))
+
+    def _record_walk(self, scenario: str) -> None:
+        """Generate one fixed 8-second walk with a private RNG, then restore live generation state."""
+        count = max(int(self.sampling_hz) * 8, 40)
+        saved_rng = self.rng
+        saved_index = self.step_index
+        self.rng = np.random.default_rng(config.RANDOM_SEED)
+        self.step_index = 0
+        start = datetime.now()
+        recorded: list[dict[str, Any]] = []
+        for index in range(count):
+            recorded.append(self._generate_sample_at(index, start, scenario))
+            self.step_index += 1
+        self.rng = saved_rng
+        self.step_index = saved_index
+        self._recording = recorded
+        self._replay_pos = 0
+        self._replay_key = self._replay_key_for(scenario)
+
+    def _replay_batch(self, count: int, scenario: str) -> list[dict[str, Any]]:
+        key = self._replay_key_for(scenario)
+        if not self._recording or self._replay_key != key:
+            self._record_walk(scenario)
+        dt_ms = 1000.0 / self.sampling_hz
+        now = datetime.now()
+        start_time = now - timedelta(milliseconds=dt_ms * max(0, count - 1))
+        batch: list[dict[str, Any]] = []
+        for index in range(count):
+            source = self._recording[self._replay_pos % len(self._recording)]
+            sample = dict(source)
+            sample["timestamp"] = (start_time + timedelta(milliseconds=dt_ms * index)).isoformat(timespec="milliseconds")
+            sample["scenario"] = scenario
+            batch.append(sample)
+            self._replay_pos += 1
+        return batch
+
     def next_batch(self, count: int = 10, scenario: str | None = None) -> list[dict[str, Any]]:
         active_scenario = scenario or self.scenario
         if active_scenario not in config.SIMULATION_SCENARIOS:
             active_scenario = "Normal Walking"
+        if self.replay_enabled:
+            return self._replay_batch(count, active_scenario)
         dt_ms = 1000.0 / self.sampling_hz
         now = datetime.now()
         start_time = now - timedelta(milliseconds=dt_ms * max(0, count - 1))
