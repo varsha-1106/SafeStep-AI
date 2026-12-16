@@ -1,4 +1,4 @@
-"""Live plantar pressure and motion. Same status layout as the dashboard."""
+"""Review plantar pressure and IMU signals from the current sensor stream."""
 
 from __future__ import annotations
 
@@ -6,67 +6,74 @@ import streamlit as st
 
 import config
 from modules.sensor_manager import SensorManager
+from utils.demo_alarm import render_shoe_command
 from utils.helpers import get_database, plot_foot_pressure_map, plot_pressure_channels
-from utils.monitor_layout import refresh_monitor_view, render_gait_focus, render_raw_motion, render_simulation_control_bar
+from utils.monitor_layout import refresh_monitor_view, render_raw_motion, render_simulation_control_bar
+from utils.styles import render_page_heading, render_readouts, render_section
 
 db = get_database()
 sm: SensorManager = st.session_state.sensor_manager
 
+render_page_heading("Live sensors")
 render_simulation_control_bar(start_key="live_start_btn", stop_key="live_stop_btn", step_key="live_step_btn")
 
 
 @st.fragment(run_every="1.25s" if sm.is_monitoring else None)
 def render_live_body() -> None:
-    df, prediction, decision = refresh_monitor_view()
-    render_gait_focus(decision, prediction)
+    df, _prediction, decision = refresh_monitor_view()
+    render_shoe_command(decision)
+    latest = sm.get_latest_sample()
+    regions = [("Heel", "heel"), ("Mid-foot", "mid"), ("Toe", "toe")]
+    render_readouts(
+        *((label, f"{float(latest[key]):.0f} kPa" if latest else "—") for label, key in regions),
+        ("Latest decision", decision.decision_status if decision else "—"),
+    )
 
     if sm.last_errors:
-        st.warning("Hardware serial warnings: " + " | ".join(sm.last_errors[:3]))
+        st.warning("Serial warnings: " + " · ".join(sm.last_errors[:3]))
 
-    with st.container(border=True):
-        rate_col, unit_col, reset_col = st.columns([1.2, 1.3, 0.8], vertical_alignment="bottom")
-        with rate_col:
-            sim_hz = st.slider(
-                "Sampling rate (Hz)",
-                min_value=10,
-                max_value=50,
-                value=int(sm.simulator.sampling_hz),
-                step=5,
-                key="live_hz_slider",
-            )
-            if sim_hz != sm.simulator.sampling_hz:
-                sm.simulator.set_sampling_hz(sim_hz)
-                db.update_setting("sampling_hz", str(sim_hz))
-        with unit_col:
+    pressure_tab, motion_tab = st.tabs(["Pressure", "Motion"])
+    with pressure_tab:
+        with st.container(horizontal=True, vertical_alignment="bottom", gap="small"):
             unit_mode = st.segmented_control(
-                "Pressure display",
+                "Trace units",
                 options=["Raw (kPa)", "Normalized (0-1)"],
                 default="Raw (kPa)",
                 key="live_unit_mode",
             )
-        with reset_col:
-            if st.button("Reset buffer", icon=":material/restart_alt:", key="live_reset_btn", width="stretch"):
-                sm.is_monitoring = False
-                sm.reset_buffer()
-                st.session_state.last_prediction = None
-                st.session_state.last_decision = None
-                st.rerun()
+        if latest:
+            trace, map_view = st.columns([2, 1])
+            with trace:
+                samples = df.tail(150)
+                render_section("Pressure trace", f"{len(samples)} samples")
+                fig = plot_pressure_channels(samples, normalized=unit_mode == "Normalized (0-1)", height=370)
+                st.plotly_chart(fig.update_layout(title_text=" "), width="stretch")
+            with map_view:
+                render_section("Latest foot pressure")
+                fig = plot_foot_pressure_map(*(float(latest[key]) for _, key in regions), height=370)
+                st.plotly_chart(fig.update_layout(title_text=" "), width="stretch")
+        else:
+            st.info("Start the stream or step once to see pressure readings.")
 
-    normalized = unit_mode == "Normalized (0-1)"
-    latest = sm.get_latest_sample()
-    chart_left, chart_right = st.columns([1.35, 1.0])
-    with chart_left:
-        with st.container(border=True):
-            st.plotly_chart(plot_pressure_channels(df.tail(150), normalized=normalized, height=300), width="stretch")
-    with chart_right:
-        heel = float(latest["heel"]) if latest else 0.0
-        mid = float(latest["mid"]) if latest else 0.0
-        toe = float(latest["toe"]) if latest else 0.0
-        with st.container(border=True):
-            st.plotly_chart(plot_foot_pressure_map(heel, mid, toe, height=300), width="stretch")
+    with motion_tab:
+        render_raw_motion(df, include_charts=True, expander=False)
 
-    render_raw_motion(df, include_charts=True)
-    st.caption(f"Hardware target sampling is {config.HARDWARE_TARGET_HZ} Hz. Displayed samples follow the selected rate.")
+    with st.expander("Sampling and buffer"):
+        if sm.mode == "SIMULATION":
+            sim_hz = st.slider(
+                "Simulation rate (Hz)", 10, 50, int(sm.simulator.sampling_hz), 5, key="live_hz_slider"
+            )
+            if sim_hz != sm.simulator.sampling_hz:
+                sm.simulator.set_sampling_hz(sim_hz)
+                db.update_setting("sampling_hz", str(sim_hz))
+        else:
+            st.caption(f"Hardware target: {config.HARDWARE_TARGET_HZ} Hz.")
+        if st.button("Reset buffer", key="live_reset_btn"):
+            sm.is_monitoring = False
+            sm.reset_buffer()
+            st.session_state.last_prediction = None
+            st.session_state.last_decision = None
+            st.rerun()
 
 
 render_live_body()

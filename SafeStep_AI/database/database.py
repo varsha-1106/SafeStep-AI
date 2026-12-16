@@ -520,12 +520,16 @@ class DatabaseManager:
             return [dict(r) for r in rows]
 
     def acknowledge_alert(self, alert_id: int) -> None:
+        self.acknowledge_alerts([alert_id])
+
+    def acknowledge_alerts(self, alert_ids: list[int]) -> int:
         now = _now_iso()
         with self.connect() as conn:
-            conn.execute(
-                "UPDATE alert_history SET acknowledged = 1, acknowledged_at = ? WHERE alert_id = ?",
-                (now, int(alert_id)),
+            cur = conn.executemany(
+                "UPDATE alert_history SET acknowledged = 1, acknowledged_at = ? WHERE alert_id = ? AND acknowledged = 0",
+                [(now, int(alert_id)) for alert_id in alert_ids],
             )
+            return int(cur.rowcount)
 
     def acknowledge_all_alerts(self, user_id: int | None = None) -> int:
         now = _now_iso()

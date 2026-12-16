@@ -1,134 +1,106 @@
-"""Module 11: Performance Analytics (Synthetic ML Evaluation + Monitoring Telemetry)."""
+"""Explore recent monitoring records and held-out model evaluation."""
 
 from __future__ import annotations
 
-import pandas as pd
-import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
 from modules.analytics import compute_monitoring_summary, compute_user_comparison
 from utils.helpers import get_ai_model, get_database, plot_confusion_matrix, plot_risk_trend
+from utils.styles import render_page_heading, render_readouts, render_section
 
 db = get_database()
 model = get_ai_model()
 
-st.subheader("Performance & Safety Analytics", icon=":material/analytics:")
-st.info(
-    "Evaluation Integrity Notice: Machine learning classification metrics below come exclusively from "
-    "held-out synthetic simulation subjects. Real-world physical sensor validation awaits ESP32 hardware trials.",
-    icon=":material/science:",
-)
+render_page_heading("Performance")
+monitoring, evaluation = st.tabs(["Monitoring records", "Synthetic evaluation"])
 
-# Section 1: Synthetic Machine Learning Metrics
-meta = model.metadata or {}
-latest_train = db.get_latest_training_record()
-metrics_src = meta if meta else (latest_train or {})
-
-with st.container(border=True):
-    st.markdown("#### 1. Synthetic-data results")
-    c1, c2, c3, c4, c5 = st.columns(5)
-    c1.metric("Synthetic test accuracy", f"{metrics_src.get('accuracy', 0.0) * 100:.2f}%")
-    c2.metric("Synthetic precision", f"{metrics_src.get('precision', metrics_src.get('precision_score', 0.0)) * 100:.2f}%")
-    c3.metric("Synthetic recall", f"{metrics_src.get('recall', metrics_src.get('recall_score', 0.0)) * 100:.2f}%")
-    c4.metric("Synthetic F1", f"{metrics_src.get('f1_score', 0.0) * 100:.2f}%")
-    c5.metric("Synthetic test samples", str(metrics_src.get("n_test_samples", metrics_src.get("n_samples", 0))))
-    st.caption(
-        "Synthetic-data results from held-out simulated subjects. Not a clinical validation. "
-        + str(metrics_src.get("validation_note") or "")
+with monitoring:
+    names = {user["user_id"]: user["name"] for user in db.list_users()}
+    wearer = st.selectbox(
+        "Wearer", [None, *names], format_func=lambda uid: names.get(uid, "All wearers"), width=260
+    )
+    summary = compute_monitoring_summary(db, user_id=wearer)
+    total = summary["total_observations"]
+    render_readouts(
+        ("Classified windows", f"{total:,}"),
+        ("Confirmed risk", f"{summary['confirmed_predictions']:,}"),
+        ("Logged alerts", f"{summary['total_alerts']:,}"),
+        ("Mean inference", f"{summary['avg_processing_ms']:.1f} ms" if total else "—"),
     )
 
-    col_cm, col_imp = st.columns(2)
-    with col_cm:
-        cm = metrics_src.get("confusion_matrix", [[0, 0], [0, 0]])
-        st.plotly_chart(plot_confusion_matrix(cm, height=300), width="stretch")
-    with col_imp:
-        imps = metrics_src.get("feature_importances", {})
-        if imps:
-            top_items = list(imps.items())[:10]
-            imp_df = pd.DataFrame(top_items, columns=["Feature", "Importance"]).iloc[::-1]
-            fig_imp = go.Figure(
-                go.Bar(x=imp_df["Importance"], y=imp_df["Feature"], orientation="h", marker_color="#06B6D4")
-            )
-            fig_imp.update_layout(
-                title="Top 10 Random Forest Feature Importances",
-                height=300,
-                margin=dict(l=140, r=20, t=42, b=32),
-                paper_bgcolor="rgba(0,0,0,0)",
-                plot_bgcolor="#0F172A",
-                font=dict(color="#CBD5E1"),
-            )
-            st.plotly_chart(fig_imp, width="stretch")
-
-# Section 2: Application Monitoring Metrics (All Logged Activity)
-summary = compute_monitoring_summary(db, user_id=None)
-with st.container(border=True):
-    st.markdown("#### 2. Simulated Application Monitoring Metrics")
-    m1, m2, m3, m4, m5, m6 = st.columns(6)
-    m1.metric("Total Windows", str(summary["total_observations"]))
-    m2.metric("Normal", str(summary["normal_predictions"]))
-    m3.metric("Uncertain", str(summary["uncertain_predictions"]))
-    m4.metric("Confirmed Risk", str(summary["confirmed_predictions"]))
-    m5.metric(
-        "Simulated FPR",
-        f"{summary['simulated_fpr'] * 100:.2f}%" if summary["simulated_fpr"] is not None else "N/A",
-        help="False-positive rate calculated only when simulated 'Normal Walking' scenario ground-truth is logged.",
-    )
-    m6.metric("Avg Inference", f"{summary['avg_processing_ms']:.2f} ms")
-
-pred_df: pd.DataFrame = summary["predictions_df"]
-alert_df: pd.DataFrame = summary["alerts_df"]
-
-col_c1, col_c2 = st.columns(2)
-with col_c1:
-    with st.container(border=True):
-        if not pred_df.empty:
-            counts = pred_df["decision_status"].value_counts().reset_index()
-            counts.columns = ["Decision", "Count"]
-            fig_pie = px.bar(
-                counts, x="Decision", y="Count", color="Decision",
-                color_discrete_map={"NORMAL": "#10B981", "UNCERTAIN": "#F59E0B", "RISK CONFIRMED": "#EF4444"},
-                title="Decision Outcome Distribution",
-            )
-            fig_pie.update_layout(
-                height=290, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#0F172A", font=dict(color="#CBD5E1")
-            )
-            st.plotly_chart(fig_pie, width="stretch")
+    predictions = summary["predictions_df"]
+    alerts = summary["alerts_df"]
+    trend, breakdown = st.columns([1.7, 1], gap="large")
+    with trend:
+        render_section("Risk over time")
+        if predictions.empty:
+            st.info("Classified windows will appear here after a monitoring run.")
         else:
-            st.caption("No prediction history logged yet.")
-
-with col_c2:
-    with st.container(border=True):
-        st.plotly_chart(
-            plot_risk_trend(pred_df, risk_threshold=st.session_state.risk_engine.risk_threshold, height=290),
-            width="stretch",
-        )
-
-# Section 3: Pressure & Motion Variation + User Comparison
-col_v1, col_v2 = st.columns(2)
-with col_v1:
-    with st.container(border=True):
-        st.markdown("#### User Profile Comparison")
-        comp_df = compute_user_comparison(db)
-        if not comp_df.empty:
-            st.dataframe(comp_df, hide_index=True)
+            fig = plot_risk_trend(predictions, risk_threshold=st.session_state.risk_engine.risk_threshold, height=320)
+            st.plotly_chart(fig.update_layout(title_text=" "), width="stretch")
+    with breakdown:
+        render_section("Decisions")
+        outcomes = [
+            ("NORMAL", summary["normal_predictions"]),
+            ("UNCERTAIN", summary["uncertain_predictions"]),
+            ("RISK CONFIRMED", summary["confirmed_predictions"]),
+        ]
+        if total:
+            for status, count in outcomes:
+                st.progress(count / total, text=f"{status.title()} · {count:,}")
         else:
-            st.caption("No user profiles available.")
+            st.caption("No decisions recorded.")
 
-with col_v2:
-    with st.container(border=True):
-        st.markdown("#### Alert Frequency by Severity")
-        if not alert_df.empty:
-            sev_counts = alert_df["severity"].value_counts().reset_index()
-            sev_counts.columns = ["Severity", "Alerts"]
-            fig_sev = px.bar(
-                sev_counts, x="Severity", y="Alerts", color="Severity",
-                color_discrete_map={"HIGH": "#F59E0B", "CRITICAL": "#EF4444"},
-                title="Logged Alert Breakdown",
-            )
-            fig_sev.update_layout(
-                height=260, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#0F172A", font=dict(color="#CBD5E1")
-            )
-            st.plotly_chart(fig_sev, width="stretch")
-        else:
-            st.caption("No alert events recorded yet.")
+        if not alerts.empty:
+            render_section("Log by severity")
+            counts = alerts["severity"].value_counts()
+            st.dataframe(counts.rename_axis("Severity").reset_index(name="Alerts"), hide_index=True, width="stretch")
+
+        fpr = summary["simulated_fpr"]
+        if fpr is not None:
+            st.caption(f"Simulated false alarms: {fpr:.1%} of {summary['fpr_sample_size']:,} normal-walking windows.")
+
+    if wearer is None:
+        with st.expander("Compare wearer records"):
+            comparison = compute_user_comparison(db)
+            if comparison.empty:
+                st.caption("No wearer profiles.")
+            else:
+                st.dataframe(comparison, hide_index=True, width="stretch")
+
+with evaluation:
+    st.caption("Evaluation uses held-out simulated wearers. Physical sensor validation is pending.")
+    metrics = model.metadata or db.get_latest_training_record() or {}
+    if not metrics:
+        st.info("Train a model to see evaluation results.")
+    else:
+        precision = metrics.get("precision", metrics.get("precision_score"))
+        recall = metrics.get("recall", metrics.get("recall_score"))
+        scores = [("Accuracy", metrics.get("accuracy")), ("Precision", precision),
+                  ("Recall", recall), ("F1", metrics.get("f1_score"))]
+        render_readouts(*((name, f"{score:.1%}" if score is not None else "—") for name, score in scores))
+        samples = metrics.get("n_test_samples", metrics.get("n_samples"))
+        matrix, features = st.columns([1, 1.2], gap="large")
+        with matrix:
+            render_section("Classification results", f"{samples:,} test samples" if samples else "")
+            if metrics.get("confusion_matrix"):
+                fig = plot_confusion_matrix(metrics["confusion_matrix"], height=320)
+                st.plotly_chart(fig.update_layout(title_text=" "), width="stretch")
+        with features:
+            render_section("Model feature importance")
+            importances = metrics.get("feature_importances", {})
+            if importances:
+                strongest = sorted(importances.items(), key=lambda item: item[1], reverse=True)[:10][::-1]
+                fig = go.Figure(go.Bar(
+                    x=[value for _, value in strongest],
+                    y=[name.replace("_", " ") for name, _ in strongest],
+                    orientation="h", marker_color="#8795AC",
+                ))
+                fig.update_layout(title_text=" ", height=320, margin=dict(l=10, r=14, t=12, b=30),
+                                  xaxis_title="Importance", yaxis=dict(automargin=True))
+                st.plotly_chart(fig, width="stretch")
+            else:
+                st.caption("Feature importance is unavailable for this result.")
+        if metrics.get("validation_note"):
+            st.caption(str(metrics["validation_note"]))
