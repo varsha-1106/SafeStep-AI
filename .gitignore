@@ -1,0 +1,12 @@
+# Local runtime data: created or regenerated when the app runs or the model trains.
+SafeStep_AI/data/safestep_ai.db
+SafeStep_AI/data/sample_sensor_data.csv
+SafeStep_AI/models/model_metadata.json
+
+# Python and test caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Frontend build dependencies
+node_modules/
