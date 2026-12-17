@@ -208,3 +208,18 @@ Outgoing alert vibration command:
 - **Synthetic Model Evaluation:** Current ML accuracy/precision/recall/F1 metrics reflect held-out synthetic subjects only and must be re-validated once physical footwear hardware data is collected.
 - **AdaptiveFit Digital Twin:** The AdaptiveFit module models mechanical sole adjustment states (`Small`, `Medium`, `Large`) in software; physical sole rails and locking actuators are part of the separate hardware build.
 - **Hazard Scope:** FSR pressure and IMU motion sensors infer abnormal gait instability rather than directly measuring surface moisture, oil, or friction coefficients.
+
+## Persistent storage (hosted Postgres)
+
+By default the app uses a local SQLite file, which Streamlit Community Cloud may discard on a reboot or redeploy.
+To keep data, add a Postgres connection URL as a top-level secret (app **Settings → Secrets**, or `.streamlit/secrets.toml` locally, which git ignores) and reboot the app:
+
+```toml
+DATABASE_URL = "postgresql://user:password@host/dbname?sslmode=require"
+```
+
+- Tables and the two demo wearers are created on first start. Existing SQLite data is not copied.
+- If the URL is set but the database can't be reached, the app shows an error rather than falling back to SQLite.
+- Postgres keeps about the newest 200,000 raw sensor samples. Profiles, calibrations, windows and alerts are not trimmed.
+- **Device settings → Storage** shows which database is in use and downloads a backup as a SQLite file.
+- `SAFESTEP_TEST_DATABASE_URL=<url> pytest` runs the database tests on Postgres too, in a temporary schema.

@@ -13,7 +13,6 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 import config
-from modules.analytics import compute_monitoring_summary
 from modules.sensor_manager import SensorManager
 from utils.helpers import get_active_user, get_database, init_session_state
 from utils.demo_alarm import arm_demo_audio
@@ -30,7 +29,7 @@ inject_custom_css()
 arm_demo_audio()
 # A redeploy can delete data/ under a running process, which keeps its cached database
 # manager and already imported modules. Only this script is re-read, so recover here.
-if not config.DB_PATH.exists():
+if not getattr(get_database(), "is_postgres", False) and not config.DB_PATH.exists():
     get_database.clear()
     get_database()
 init_session_state()
@@ -85,13 +84,13 @@ with st.sidebar:
         st.caption(f"{active_user['calibration_status']} · {active_user['fit_state']} fit")
 
 # Persistent Top Header
-summary = compute_monitoring_summary(db, user_id=active_user["user_id"] if active_user else None)
+open_alerts = db.get_alerts(user_id=active_user["user_id"] if active_user else None, acknowledged=0, limit=2000)
 render_top_header(
     page_title=next(group for group, entries in pages.items() if current_page in entries),
     user=active_user,
     mode=sm.mode,
     connection_label=sm.connection_status_label(),
-    unack_alerts=summary["unacknowledged_alerts"],
+    unack_alerts=len(open_alerts),
 )
 
 current_page.run()

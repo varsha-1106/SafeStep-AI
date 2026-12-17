@@ -10,3 +10,6 @@ __pycache__/
 
 # Frontend build dependencies
 node_modules/
+
+# Credentials (database URL)
+.streamlit/secrets.toml

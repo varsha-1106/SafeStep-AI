@@ -13,6 +13,19 @@ ASSETS_DIR = BASE_DIR / "assets"
 
 # SAFESTEP_DB_PATH lets a demo or browser check run against a scratch copy of the database.
 DB_PATH = Path(os.environ.get("SAFESTEP_DB_PATH") or DATA_DIR / "safestep_ai.db")
+
+
+def database_url() -> str | None:
+    """Postgres URL, or None for local SQLite.
+
+    Streamlit exposes top-level secrets as environment variables, so DATABASE_URL can be
+    set in the Community Cloud secrets. An explicit SAFESTEP_DB_PATH wins over it.
+    """
+    if os.environ.get("SAFESTEP_DB_PATH"):
+        return None
+    return (os.environ.get("DATABASE_URL") or "").strip() or None
+
+
 SCHEMA_PATH = DATABASE_DIR / "schema.sql"
 MODEL_PATH = MODELS_DIR / "random_forest_model.joblib"
 MODEL_METADATA_PATH = MODELS_DIR / "model_metadata.json"

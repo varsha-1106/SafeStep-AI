@@ -104,11 +104,14 @@ with storage_tab:
     st.session_state.persist_telemetry = st.toggle(
         "Store raw sensor samples", value=st.session_state.persist_telemetry, key="settings_persist_toggle"
     )
-    st.caption("Raw samples are saved alongside classified windows and alerts in the local SQLite database.")
+    if getattr(db, "is_postgres", False):
+        st.caption("Saved to the hosted Postgres database. It keeps the newest 200,000 raw samples and all windows and alerts.")
+    else:
+        st.caption("Raw samples are saved alongside classified windows and alerts in the local SQLite database.")
     with st.container(horizontal=True, gap="small"):
         st.download_button(
             "Download database backup",
-            db.create_backup_bytes(),
+            db.create_backup_bytes,
             file_name=f"safestep_backup_{datetime.now():%Y%m%d_%H%M%S}.db",
             mime="application/octet-stream",
         )

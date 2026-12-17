@@ -1,9 +1,8 @@
-"""SQLite database initialization and CRUD operations for SafeStep AI."""
+"""Database initialization and CRUD operations for SafeStep AI (SQLite or Postgres)."""
 
 from __future__ import annotations
 
 import json
-import shutil
 import sqlite3
 import threading
 from contextlib import contextmanager
@@ -14,22 +13,62 @@ from typing import Any, Iterator
 import config
 
 
+# Raw samples arrive many times a second and hosted storage is limited, so Postgres keeps
+# only about this many of the newest ones. Predictions and alerts are never trimmed.
+POSTGRES_MAX_SENSOR_READINGS = 200_000
+
+# Parents before children, for copying into a backup.
+TABLES = (
+    "users",
+    "calibration_profiles",
+    "foot_measurements",
+    "sensor_readings",
+    "prediction_history",
+    "alert_history",
+    "model_training_history",
+    "system_settings",
+)
+
+
 def _now_iso() -> str:
     return datetime.now().isoformat(timespec="seconds")
 
 
-class DatabaseManager:
-    """Thread-safe SQLite manager with schema bootstrap and CRUD methods."""
+def _insert_id(conn: Any, sql: str, params: Any) -> int:
+    """Run an INSERT ... RETURNING <key> AS id. All rows are fetched so SQLite can commit."""
+    return int(conn.execute(sql, params).fetchall()[0]["id"])
 
-    def __init__(self, db_path: Path | str | None = None) -> None:
+
+class DatabaseManager:
+    """Thread-safe database manager with schema bootstrap and CRUD methods.
+
+    An explicit db_path always means SQLite. Otherwise DATABASE_URL selects Postgres, and
+    without it the app uses the local SQLite file. If the Postgres URL is set but fails,
+    the error is raised: falling back to SQLite would silently lose data.
+    """
+
+    def __init__(self, db_path: Path | str | None = None, url: str | None = None) -> None:
+        if db_path is None and url is None:
+            url = config.database_url()
+        self.is_postgres = bool(url)
+        self._postgres = None
         # Resolve the path at call time so tests can point config.DB_PATH at a temporary file.
         self.db_path = Path(config.DB_PATH if db_path is None else db_path)
         self._init_lock = threading.Lock()
+        if url:
+            from database.postgres import PostgresBackend
+
+            self._postgres = PostgresBackend(url)
         with self._init_lock:
             self.initialize_database()
 
     @contextmanager
-    def connect(self) -> Iterator[sqlite3.Connection]:
+    def connect(self, atomic: bool = False) -> Iterator[Any]:
+        """Yield a connection. Pass atomic=True when several statements must succeed together."""
+        if self._postgres is not None:
+            with self._postgres.connect(atomic) as conn:
+                yield conn
+            return
         # The app caches one manager per process, so the file can disappear under it
         # (a redeploy that removes data/, for example). Rebuild it instead of failing.
         # The lock keeps other threads out until the schema and defaults are in place.
@@ -54,13 +93,16 @@ class DatabaseManager:
             conn.close()
 
     def initialize_database(self) -> None:
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
         schema_sql = config.SCHEMA_PATH.read_text(encoding="utf-8")
+        if self._postgres is not None:
+            self._postgres.initialize(schema_sql, self._seed_defaults)
+            return
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
         with self._open() as conn:
             conn.executescript(schema_sql)
-        self._seed_defaults()
+            self._seed_defaults(conn)
 
-    def _seed_defaults(self) -> None:
+    def _seed_defaults(self, conn: Any) -> None:
         now = _now_iso()
         default_settings = {
             "operating_mode": "SIMULATION",
@@ -70,43 +112,45 @@ class DatabaseManager:
             "sampling_hz": str(config.DEFAULT_SIMULATION_HZ),
             "serial_baudrate": "115200",
         }
-        with self._open() as conn:
-            for key, val in default_settings.items():
+        for key, val in default_settings.items():
+            conn.execute(
+                """
+                INSERT INTO system_settings (setting_key, setting_value, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT (setting_key) DO NOTHING
+                """,
+                (key, val, now),
+            )
+
+        existing_users = conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()["cnt"]
+        if existing_users == 0:
+            demo_users = [
+                ("Alex Mercer (Demo)", 24, 270.0, 100.0, 42.5, "Medium", "Balanced Support"),
+                ("Priya Nair (Demo)", 22, 245.0, 91.0, 38.5, "Small", "Snug Stability"),
+            ]
+            for name, age, fl, fw, eu, fit_state, fit_pref in demo_users:
+                new_id = _insert_id(
+                    conn,
+                    """
+                    INSERT INTO users (
+                        name, age, foot_length_mm, foot_width_mm, shoe_size_eu,
+                        fit_state, fit_preference, calibration_status, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'Not Calibrated', ?, ?)
+                    RETURNING user_id AS id
+                    """,
+                    (name, age, fl, fw, eu, fit_state, fit_pref, now, now),
+                )
+                uid = new_id
+                notch = config.ADAPTIVE_FIT_STATES[fit_state]["lock_notch"]
                 conn.execute(
                     """
-                    INSERT OR IGNORE INTO system_settings (setting_key, setting_value, updated_at)
-                    VALUES (?, ?, ?)
+                    INSERT INTO foot_measurements (
+                        user_id, foot_length_mm, foot_width_mm, shoe_size_eu,
+                        adjustment_state, recommended_state, lock_notch, notes, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (key, val, now),
+                    (uid, fl, fw, eu, fit_state, fit_state, notch, "Initial demo fit profile", now),
                 )
-
-            existing_users = conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()["cnt"]
-            if existing_users == 0:
-                demo_users = [
-                    ("Alex Mercer (Demo)", 24, 270.0, 100.0, 42.5, "Medium", "Balanced Support"),
-                    ("Priya Nair (Demo)", 22, 245.0, 91.0, 38.5, "Small", "Snug Stability"),
-                ]
-                for name, age, fl, fw, eu, fit_state, fit_pref in demo_users:
-                    cur = conn.execute(
-                        """
-                        INSERT INTO users (
-                            name, age, foot_length_mm, foot_width_mm, shoe_size_eu,
-                            fit_state, fit_preference, calibration_status, created_at, updated_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'Not Calibrated', ?, ?)
-                        """,
-                        (name, age, fl, fw, eu, fit_state, fit_pref, now, now),
-                    )
-                    uid = cur.lastrowid
-                    notch = config.ADAPTIVE_FIT_STATES[fit_state]["lock_notch"]
-                    conn.execute(
-                        """
-                        INSERT INTO foot_measurements (
-                            user_id, foot_length_mm, foot_width_mm, shoe_size_eu,
-                            adjustment_state, recommended_state, lock_notch, notes, created_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        """,
-                        (uid, fl, fw, eu, fit_state, fit_state, notch, "Initial demo fit profile", now),
-                    )
 
     # ------------------------------------------------------------------
     # Users CRUD
@@ -140,17 +184,19 @@ class DatabaseManager:
             fit_state = "Medium"
 
         now = _now_iso()
-        with self.connect() as conn:
-            cur = conn.execute(
+        with self.connect(atomic=True) as conn:
+            new_id = _insert_id(
+                conn,
                 """
                 INSERT INTO users (
                     name, age, foot_length_mm, foot_width_mm, shoe_size_eu,
                     fit_state, fit_preference, calibration_status, created_at, updated_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, 'Not Calibrated', ?, ?)
+                RETURNING user_id AS id
                 """,
                 (clean_name, age, float(foot_length_mm), float(foot_width_mm), float(shoe_size_eu), fit_state, fit_preference, now, now),
             )
-            uid = int(cur.lastrowid)
+            uid = new_id
             notch = config.ADAPTIVE_FIT_STATES[fit_state]["lock_notch"]
             conn.execute(
                 """
@@ -189,7 +235,7 @@ class DatabaseManager:
             )
 
     def delete_user(self, user_id: int) -> None:
-        with self.connect() as conn:
+        with self.connect(atomic=True) as conn:
             total = conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()["cnt"]
             if total <= 1:
                 raise ValueError("Cannot delete the last remaining user profile.")
@@ -207,14 +253,16 @@ class DatabaseManager:
         duration_sec: float,
     ) -> int:
         now = _now_iso()
-        with self.connect() as conn:
+        with self.connect(atomic=True) as conn:
             conn.execute("UPDATE calibration_profiles SET is_active = 0 WHERE user_id = ?", (int(user_id),))
-            cur = conn.execute(
+            new_id = _insert_id(
+                conn,
                 """
                 INSERT INTO calibration_profiles (
                     user_id, baseline_mean_json, baseline_std_json,
                     sample_count, duration_sec, is_active, created_at
                 ) VALUES (?, ?, ?, ?, ?, 1, ?)
+                RETURNING calibration_id AS id
                 """,
                 (
                     int(user_id),
@@ -229,7 +277,7 @@ class DatabaseManager:
                 "UPDATE users SET calibration_status = 'Calibrated', updated_at = ? WHERE user_id = ?",
                 (now, int(user_id)),
             )
-            return int(cur.lastrowid)
+            return new_id
 
     def get_active_calibration(self, user_id: int) -> dict[str, Any] | None:
         with self.connect() as conn:
@@ -281,7 +329,7 @@ class DatabaseManager:
         notes: str = "",
     ) -> int:
         now = _now_iso()
-        with self.connect() as conn:
+        with self.connect(atomic=True) as conn:
             conn.execute(
                 """
                 UPDATE users
@@ -291,12 +339,14 @@ class DatabaseManager:
                 """,
                 (float(foot_length_mm), float(foot_width_mm), float(shoe_size_eu), adjustment_state, now, int(user_id)),
             )
-            cur = conn.execute(
+            new_id = _insert_id(
+                conn,
                 """
                 INSERT INTO foot_measurements (
                     user_id, foot_length_mm, foot_width_mm, shoe_size_eu,
                     adjustment_state, recommended_state, lock_notch, notes, created_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                RETURNING record_id AS id
                 """,
                 (
                     int(user_id),
@@ -310,7 +360,7 @@ class DatabaseManager:
                     now,
                 ),
             )
-            return int(cur.lastrowid)
+            return new_id
 
     def get_fit_history(self, user_id: int, limit: int = 50) -> list[dict[str, Any]]:
         with self.connect() as conn:
@@ -337,7 +387,7 @@ class DatabaseManager:
     ) -> None:
         if not readings:
             return
-        with self.connect() as conn:
+        with self.connect(atomic=True) as conn:
             conn.executemany(
                 """
                 INSERT INTO sensor_readings (
@@ -365,6 +415,11 @@ class DatabaseManager:
                     for r in readings
                 ],
             )
+            if self.is_postgres:
+                conn.execute(
+                    "DELETE FROM sensor_readings WHERE reading_id <= (SELECT MAX(reading_id) FROM sensor_readings) - ?",
+                    (POSTGRES_MAX_SENSOR_READINGS,),
+                )
 
     def get_recent_sensor_readings(self, user_id: int | None = None, limit: int = 200) -> list[dict[str, Any]]:
         with self.connect() as conn:
@@ -401,13 +456,15 @@ class DatabaseManager:
     ) -> int:
         ts = timestamp or _now_iso()
         with self.connect() as conn:
-            cur = conn.execute(
+            new_id = _insert_id(
+                conn,
                 """
                 INSERT INTO prediction_history (
                     user_id, timestamp, source_mode, scenario, predicted_class,
                     normal_prob, risk_prob, confidence, decision_status,
                     consecutive_count, deviation_index, explanation, processing_time_ms
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                RETURNING prediction_id AS id
                 """,
                 (
                     int(user_id),
@@ -425,7 +482,7 @@ class DatabaseManager:
                     float(processing_time_ms),
                 ),
             )
-            return int(cur.lastrowid)
+            return new_id
 
     def get_predictions(self, user_id: int | None = None, limit: int = 500) -> list[dict[str, Any]]:
         with self.connect() as conn:
@@ -471,13 +528,15 @@ class DatabaseManager:
     ) -> int:
         ts = timestamp or _now_iso()
         with self.connect() as conn:
-            cur = conn.execute(
+            new_id = _insert_id(
+                conn,
                 """
                 INSERT INTO alert_history (
                     user_id, timestamp, source_mode, severity, risk_score, confidence,
                     decision_status, heel, mid, toe, ax, ay, az, gx, gy, gz,
                     vibration_command, vibration_duration_ms, acknowledged, notes
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                RETURNING alert_id AS id
                 """,
                 (
                     int(user_id),
@@ -501,7 +560,7 @@ class DatabaseManager:
                     notes,
                 ),
             )
-            return int(cur.lastrowid)
+            return new_id
 
     def get_alerts(
         self,
@@ -537,8 +596,10 @@ class DatabaseManager:
         self.acknowledge_alerts([alert_id])
 
     def acknowledge_alerts(self, alert_ids: list[int]) -> int:
+        if not alert_ids:
+            return 0
         now = _now_iso()
-        with self.connect() as conn:
+        with self.connect(atomic=True) as conn:
             cur = conn.executemany(
                 "UPDATE alert_history SET acknowledged = 1, acknowledged_at = ? WHERE alert_id = ? AND acknowledged = 0",
                 [(now, int(alert_id)) for alert_id in alert_ids],
@@ -579,13 +640,15 @@ class DatabaseManager:
     ) -> int:
         ts = trained_at or _now_iso()
         with self.connect() as conn:
-            cur = conn.execute(
+            new_id = _insert_id(
+                conn,
                 """
                 INSERT INTO model_training_history (
                     model_name, dataset_type, n_samples, n_features,
                     accuracy, precision_score, recall_score, f1_score,
                     confusion_matrix_json, feature_importances_json, trained_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                RETURNING training_id AS id
                 """,
                 (
                     model_name,
@@ -601,7 +664,7 @@ class DatabaseManager:
                     ts,
                 ),
             )
-            return int(cur.lastrowid)
+            return new_id
 
     def get_latest_training_record(self) -> dict[str, Any] | None:
         with self.connect() as conn:
@@ -650,10 +713,28 @@ class DatabaseManager:
             )
 
     def create_backup_bytes(self) -> bytes:
-        return self.db_path.read_bytes()
+        """The whole database as a SQLite file, whichever backend is in use."""
+        if not self.is_postgres:
+            return self.db_path.read_bytes()
+        backup = sqlite3.connect(":memory:")
+        try:
+            backup.executescript(config.SCHEMA_PATH.read_text(encoding="utf-8"))
+            with self.connect(atomic=True) as conn:
+                for table in TABLES:
+                    rows = conn.execute(f"SELECT * FROM {table}").fetchall()
+                    if rows:
+                        columns = list(rows[0])
+                        backup.executemany(
+                            f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))})",
+                            [tuple(row[c] for c in columns) for row in rows],
+                        )
+            backup.commit()
+            return backup.serialize()
+        finally:
+            backup.close()
 
     def export_backup_file(self, target_path: Path | str) -> Path:
         dst = Path(target_path)
         dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(self.db_path, dst)
+        dst.write_bytes(self.create_backup_bytes())
         return dst

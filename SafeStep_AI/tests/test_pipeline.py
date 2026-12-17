@@ -27,12 +27,11 @@ from modules.risk_engine import RiskDecisionEngine, explain_alarm_outcome
 from modules.sensor_simulator import SensorSimulator
 
 
-def test_end_to_end_pipeline_and_persistence(tmp_path: Path) -> None:
-    db_file = tmp_path / "test_safestep.db"
+def test_end_to_end_pipeline_and_persistence(tmp_path: Path, open_database) -> None:
     model_file = tmp_path / "rf_test.joblib"
 
     # TEST 2: Database bootstrap + Create user profile
-    db = DatabaseManager(db_path=db_file)
+    db = open_database()
     uid1 = db.create_user("Test User One", age=25, foot_length_mm=275.0, foot_width_mm=102.0, shoe_size_eu=43.0)
     uid2 = db.create_user("Test User Two", age=22, foot_length_mm=240.0, foot_width_mm=89.0, shoe_size_eu=37.5)
     u1 = db.get_user(uid1)
@@ -239,8 +238,8 @@ def test_end_to_end_pipeline_and_persistence(tmp_path: Path) -> None:
     fit_hist = db.get_fit_history(uid1)
     assert fit_hist[0]["adjustment_state"] == "Large"
 
-    # TEST 16: Restart / Re-open SQLite DB and verify persistence
-    db_restarted = DatabaseManager(db_path=db_file)
+    # TEST 16: Restart / re-open the database and verify persistence
+    db_restarted = open_database()
     assert db_restarted.get_user(uid1)["fit_state"] == "Large"
     assert db_restarted.get_user(uid1)["calibration_status"] == "Calibrated"
     assert len(db_restarted.get_alerts(user_id=uid1)) == 1
