@@ -28,6 +28,11 @@ st.set_page_config(
 
 inject_custom_css()
 arm_demo_audio()
+# A redeploy can delete data/ under a running process, which keeps its cached database
+# manager and already imported modules. Only this script is re-read, so recover here.
+if not config.DB_PATH.exists():
+    get_database.clear()
+    get_database()
 init_session_state()
 
 db = get_database()
