@@ -64,3 +64,24 @@ def test_pause_stops_the_stream_and_start_resumes(tmp_path, monkeypatch) -> None
     at.button(key="dash_step").click().run()
     assert not at.session_state.sim_paused and sm.total_observations > count
     assert not at.exception
+
+
+def test_saved_hardware_mode_without_a_device_does_not_block_the_demo(tmp_path, monkeypatch) -> None:
+    """One visitor choosing ESP32 is saved for everyone; new sessions must still run."""
+    import utils.helpers as helpers
+
+    os.chdir(config.BASE_DIR)
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "hardware.db")
+    monkeypatch.setattr(helpers, "list_available_ports", lambda: [{"device": "/dev/ttyS0", "description": "", "hwid": "PNP0501"}])
+    st.cache_resource.clear()
+    helpers.get_database().update_setting("operating_mode", "HARDWARE")
+    at = AppTest.from_file(str(config.BASE_DIR / "app.py"), default_timeout=20).run()
+    assert at.session_state.sensor_manager.mode == "SIMULATION"
+    at.button(key="dash_start").click().run()
+    assert at.session_state.last_decision is not None
+
+    at.session_state.sensor_manager.is_monitoring = False
+    at.session_state.sensor_manager.set_mode("HARDWARE")
+    at.run()
+    assert at.button(key="dash_start").disabled and at.info
+    assert not at.exception

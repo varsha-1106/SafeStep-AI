@@ -186,6 +186,9 @@ def render_simulation_control_bar(
     """
     sm: SensorManager = st.session_state.sensor_manager
     hardware = sm.mode == "HARDWARE"
+    no_device = hardware and not sm.serial_client.is_connected
+    if no_device:
+        st.info("No ESP32 is connected, so there is nothing to start. Connect one, or choose Simulator, in Device settings.")
     with st.container(horizontal=True, vertical_alignment="bottom", gap="small"):
         scenarios = [config.DEMO_SCENARIO, *config.SIMULATION_SCENARIOS]
         current = sm.simulator.scenario if sm.simulator.scenario in scenarios else scenarios[0]
@@ -206,8 +209,8 @@ def render_simulation_control_bar(
         if sm.is_monitoring:
             st.button("Pause", icon=":material/pause:", key=stop_key, on_click=_set_monitoring, args=(False,))
         else:
-            st.button("Start", type="primary", icon=":material/play_arrow:", key=start_key, on_click=_set_monitoring, args=(True,))
-        st.button("Step", icon=":material/skip_next:", key=step_key, help="Classify one more window", on_click=_step_window)
+            st.button("Start", type="primary", icon=":material/play_arrow:", key=start_key, on_click=_set_monitoring, args=(True,), disabled=no_device)
+        st.button("Step", icon=":material/skip_next:", key=step_key, help="Classify one more window", on_click=_step_window, disabled=no_device)
 
         st.space("stretch")
         if view_key:

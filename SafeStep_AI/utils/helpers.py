@@ -16,6 +16,7 @@ from modules.adaptive_fit import recommend_adjustment_state
 from modules.alert_system import AlertManager
 from modules.ai_model import SlipRiskModel
 from modules.gait_analysis import annotate_decision, prepare_gait
+from modules.hardware_serial import list_available_ports
 from modules.risk_engine import RiskDecision, RiskDecisionEngine
 from utils.demo_alarm import record_window_outcome
 from modules.sensor_manager import SensorManager
@@ -47,7 +48,11 @@ def init_session_state() -> None:
         st.session_state.active_user_id = users[0]["user_id"] if users else None
     if "sensor_manager" not in st.session_state:
         sm = SensorManager()
-        sm.set_mode(settings.get("operating_mode", "SIMULATION"))
+        mode = settings.get("operating_mode", "SIMULATION")
+        # The saved mode is shared by every visitor. With no USB serial device (always so on
+        # a hosted copy) hardware mode can never receive data, so start in the simulator.
+        has_device = any("USB" in port["hwid"].upper() for port in list_available_ports())
+        sm.set_mode("SIMULATION" if mode == "HARDWARE" and not has_device else mode)
         sm.simulator.set_sampling_hz(int(float(settings.get("sampling_hz", config.DEFAULT_SIMULATION_HZ))))
         sm.simulator.set_scenario(config.DEMO_SCENARIO)
         st.session_state.sensor_manager = sm
