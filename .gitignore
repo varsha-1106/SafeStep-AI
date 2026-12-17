@@ -12,4 +12,4 @@ __pycache__/
 node_modules/
 
 # Credentials (database URL)
-.streamlit/secrets.toml
+**/.streamlit/secrets.toml
