@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
@@ -256,3 +258,15 @@ def test_serial_protocol_parser() -> None:
 
     ok_bad, msg, _ = parse_serial_payload("{bad json")
     assert not ok_bad and "Malformed" in msg
+
+
+def test_database_recovers_when_its_folder_is_removed(tmp_path: Path) -> None:
+    """A redeploy can delete data/ while the app keeps its cached manager."""
+    db = DatabaseManager(db_path=tmp_path / "data" / "app.db")
+    shutil.rmtree(tmp_path / "data")
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        users = list(pool.map(lambda _: db.list_users(), range(16)))
+
+    assert all(len(rows) == 2 for rows in users)
+    assert db.get_settings()["operating_mode"] == "SIMULATION"

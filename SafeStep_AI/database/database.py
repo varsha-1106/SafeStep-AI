@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 import sqlite3
+import threading
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -23,11 +24,23 @@ class DatabaseManager:
     def __init__(self, db_path: Path | str | None = None) -> None:
         # Resolve the path at call time so tests can point config.DB_PATH at a temporary file.
         self.db_path = Path(config.DB_PATH if db_path is None else db_path)
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self.initialize_database()
+        self._init_lock = threading.Lock()
+        with self._init_lock:
+            self.initialize_database()
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
+        # The app caches one manager per process, so the file can disappear under it
+        # (a redeploy that removes data/, for example). Rebuild it instead of failing.
+        # The lock keeps other threads out until the schema and defaults are in place.
+        with self._init_lock:
+            if not self.db_path.exists():
+                self.initialize_database()
+        with self._open() as conn:
+            yield conn
+
+    @contextmanager
+    def _open(self) -> Iterator[sqlite3.Connection]:
         conn = sqlite3.connect(str(self.db_path), timeout=15.0)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON;")
@@ -41,8 +54,9 @@ class DatabaseManager:
             conn.close()
 
     def initialize_database(self) -> None:
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
         schema_sql = config.SCHEMA_PATH.read_text(encoding="utf-8")
-        with self.connect() as conn:
+        with self._open() as conn:
             conn.executescript(schema_sql)
         self._seed_defaults()
 
@@ -56,7 +70,7 @@ class DatabaseManager:
             "sampling_hz": str(config.DEFAULT_SIMULATION_HZ),
             "serial_baudrate": "115200",
         }
-        with self.connect() as conn:
+        with self._open() as conn:
             for key, val in default_settings.items():
                 conn.execute(
                     """

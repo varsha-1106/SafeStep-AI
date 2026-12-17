@@ -23,6 +23,7 @@ from modules.sensor_manager import SensorManager
 
 @st.cache_resource
 def get_database() -> DatabaseManager:
+    """One manager per process; it rebuilds the database file if that goes missing."""
     return DatabaseManager()
 
 
