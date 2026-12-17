@@ -23,7 +23,7 @@ render_simulation_control_bar(
 
 @st.fragment(run_every="1.25s" if sm.is_monitoring else None)
 def render_dashboard_body() -> None:
-    df, prediction, decision = refresh_monitor_view()
+    _, prediction, decision = refresh_monitor_view()
 
     hero, stage = st.columns([0.92, 1.5], gap="medium")
     with hero:
@@ -39,8 +39,14 @@ def render_dashboard_body() -> None:
             height=520,
         )
 
+
+
+@st.fragment(run_every="3s" if sm.is_monitoring else None)
+def render_dashboard_details() -> None:
+    """Separate from the live view so drawing charts never holds up the walker or Pause."""
     render_section("Details", "Exact numbers, charts and the alarm rules")
-    render_details(df, decision, prediction)
+    render_details(sm.get_buffer_df(), st.session_state.last_decision, st.session_state.last_prediction)
 
 
 render_dashboard_body()
+render_dashboard_details()

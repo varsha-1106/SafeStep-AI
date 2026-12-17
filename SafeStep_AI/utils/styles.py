@@ -66,6 +66,11 @@ h1, h2, h3 { letter-spacing: -0.01em; }
 [data-testid="stSidebar"] { border-right: 1px solid var(--ss-line); }
 [data-testid="stSidebarNav"] a span { font-size: 13px; }
 
+/* Streamlit fades elements to 33% while it reruns. With a live update every second or so
+   that reads as flicker, so keep them solid. */
+[data-testid="stLayoutWrapper"]:has(> .st-key-ss_beep) { display: none; }
+[data-stale="true"] { opacity: 1 !important; transition: none !important; }
+
 /* Slim top bar */
 .ss-topbar { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;
   padding: 2px 2px 14px; margin-bottom: 4px; border-bottom: 1px solid var(--ss-line); }
@@ -88,7 +93,7 @@ h1, h2, h3 { letter-spacing: -0.01em; }
 .ss-kicker { display:flex; align-items:center; gap:8px; font-size:12px; font-weight:500; color: var(--ss-muted);
   letter-spacing: .06em; text-transform: uppercase; }
 .ss-live { width:8px; height:8px; border-radius:50%; background: var(--c); box-shadow: 0 0 0 4px color-mix(in srgb, var(--c) 20%, transparent); }
-.ss-hero[data-live="1"] .ss-live { animation: ssLive 1.6s ease-in-out infinite; }
+.ss-hero[data-live="1"] .ss-live { animation: ssLive 1.25s ease-in-out infinite; }
 @keyframes ssLive { 50% { box-shadow: 0 0 0 8px color-mix(in srgb, var(--c) 0%, transparent); } }
 .ss-word { margin: 18px 0 8px; font-size: 44px; line-height: 1.05; font-weight: 650; letter-spacing: -0.02em; color: var(--c); }
 .ss-line { margin: 0; max-width: 34ch; font-size: 15px; line-height: 1.5; color: var(--ss-text); }
@@ -228,7 +233,7 @@ def render_status_hero(view: dict[str, Any]) -> None:
     st.html(
         f"""
         <section class="ss-hero" style="--c:{color}" data-live="{1 if view.get('live') else 0}" data-status="{html.escape(status)}">
-          <div class="ss-kicker"><span class="ss-live"></span>{'Live gait status' if view.get('live') else 'Gait status'}</div>
+          <div class="ss-kicker"><span class="ss-live"></span>{'Live gait status' if view.get('live') else 'Paused · last reading' if view.get('paused') else 'Gait status'}</div>
           <div class="ss-word">{html.escape(word)}</div>
           <p class="ss-line">{html.escape(view['headline'])}</p>
           <div class="ss-gates">

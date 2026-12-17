@@ -279,7 +279,7 @@ export function createWalker(root, data) {
       UNCERTAIN: "Slowing down · shoe vibrates",
       "RISK CONFIRMED": stumbling ? "Stumble caught" : "Recovered · walking with care",
     };
-    paintHud(ui, { status: motion.status, palette, haptic: style.haptic, note: notes[motion.status] });
+    paintHud(ui, { status: motion.status, palette, haptic: style.haptic, note: view.data?.paused ? "Paused" : notes[motion.status] });
     stage.render();
   };
   return view;

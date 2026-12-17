@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 from typing import Any
 
 import numpy as np
@@ -30,6 +31,25 @@ def compute_baseline_statistics(
         baseline_mean[key] = round(mu, 4)
         baseline_std[key] = round(max(sigma, 1e-4), 4)
     return baseline_mean, baseline_std
+
+
+@lru_cache(maxsize=8)
+def default_calibration(sampling_hz: int = config.DEFAULT_SIMULATION_HZ) -> dict[str, Any]:
+    """Typical normal-walking baseline for a wearer who has not been calibrated yet.
+
+    The model was trained on deviations from a baseline. Without one those features are all
+    zero and the risk score stalls near 55%, under the confidence gate, so a slip could
+    never be confirmed.
+    """
+    sim = SensorSimulator(seed=config.RANDOM_SEED, sampling_hz=sampling_hz)
+    size = config.WINDOW_SIZE_SAMPLES
+    df = preprocess_window(sim.next_batch(count=size * 8, scenario="Normal Walking"))
+    windows = [
+        extract_base_features(df.iloc[start : start + size], sampling_hz=sampling_hz)
+        for start in range(0, len(df) - size + 1, size)
+    ]
+    mean, std = compute_baseline_statistics(windows)
+    return {"baseline_mean": mean, "baseline_std": std}
 
 
 def run_simulated_calibration(

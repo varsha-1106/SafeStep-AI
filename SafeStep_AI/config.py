@@ -66,6 +66,13 @@ SIMULATION_SCENARIOS = [
     "Irregular Gait Pattern",
 ]
 
+# Guided demo: loops steady walking -> slip -> recovery. Not a training scenario; every
+# sample keeps the label of the gait that produced it. Values are samples per phase
+# (a live tick takes 10 samples, so about 7 s each). The slip stays shorter than the 8 s
+# alert cooldown, so each one raises a single alert and a single stumble.
+DEMO_SCENARIO = "Demo: walk, slip, recover"
+DEMO_PHASES = [("Normal Walking", 60), ("Unstable Walking Pattern", 60)]
+
 # AdaptiveFit states (software representation of planned mechanical system)
 ADAPTIVE_FIT_STATES = {
     "Small": {

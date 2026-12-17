@@ -344,7 +344,7 @@ export function createShoeView(root, data) {
       UNCERTAIN: "Shoe vibrates · caution",
       "RISK CONFIRMED": stumbling ? "Slip caught" : "Recovered",
     };
-    paintHud(ui, { status: motion.status, palette, haptic: style.haptic, note: notes[motion.status] });
+    paintHud(ui, { status: motion.status, palette, haptic: style.haptic, note: d?.paused ? "Paused" : notes[motion.status] });
     stage.render();
   };
   return view;

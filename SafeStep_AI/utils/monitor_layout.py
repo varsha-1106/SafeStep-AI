@@ -48,6 +48,7 @@ def status_view(decision: Any, prediction: dict[str, Any] | None) -> dict[str, A
         "risk_gate": engine.risk_threshold,
         "conf_gate": engine.confidence_threshold,
         "live": bool(sm.is_monitoring),
+        "paused": bool(st.session_state.get("sim_paused")),
         "scenario": sm.simulator.scenario if sm.mode == "SIMULATION" else "Hardware stream",
         "cooldown": f"{remaining:.0f} s left" if remaining > 0 else "Ready",
         "haptics": "Off",
@@ -101,6 +102,7 @@ def run_scripted_window(mode: str, n_windows: int = 1, bypass_cooldown: bool = F
     if user is None:
         return
     uid = int(user["user_id"])
+    st.session_state.sim_paused = False
     sm: SensorManager = st.session_state.sensor_manager
     risk_engine = st.session_state.risk_engine
     alert_mgr = st.session_state.alert_manager
@@ -156,17 +158,20 @@ def run_scripted_window(mode: str, n_windows: int = 1, bypass_cooldown: bool = F
 def _set_monitoring(on: bool) -> None:
     sm: SensorManager = st.session_state.sensor_manager
     sm.is_monitoring = on
+    st.session_state.sim_paused = not on
     if on:
         run_live_pipeline_step(batch_size=config.WINDOW_SIZE_SAMPLES, log_to_db=True)
 
 
 def _step_window() -> None:
+    st.session_state.sim_paused = False
     run_live_pipeline_step(batch_size=config.WINDOW_SIZE_SAMPLES, log_to_db=True)
 
 
 def _clear_buffer() -> None:
     sm: SensorManager = st.session_state.sensor_manager
     sm.is_monitoring = False
+    st.session_state.sim_paused = False
     sm.reset_buffer()
     st.session_state.last_prediction = None
     st.session_state.last_decision = None
@@ -182,11 +187,12 @@ def render_simulation_control_bar(
     sm: SensorManager = st.session_state.sensor_manager
     hardware = sm.mode == "HARDWARE"
     with st.container(horizontal=True, vertical_alignment="bottom", gap="small"):
-        current = sm.simulator.scenario if sm.simulator.scenario in config.SIMULATION_SCENARIOS else config.SIMULATION_SCENARIOS[0]
+        scenarios = [config.DEMO_SCENARIO, *config.SIMULATION_SCENARIOS]
+        current = sm.simulator.scenario if sm.simulator.scenario in scenarios else scenarios[0]
         scenario = st.selectbox(
             "Gait scenario",
-            options=list(config.SIMULATION_SCENARIOS),
-            index=config.SIMULATION_SCENARIOS.index(current),
+            options=scenarios,
+            index=scenarios.index(current),
             key=f"{step_key}_scenario",
             disabled=hardware,
             label_visibility="collapsed",
@@ -276,48 +282,66 @@ def render_details(df: pd.DataFrame, decision: Any, prediction: dict[str, Any] |
     db = get_database()
     uid = st.session_state.get("active_user_id")
     engine = st.session_state.risk_engine
-    sm: SensorManager = st.session_state.sensor_manager
-    trend, pressure, motion, why, history = st.tabs(["Trend", "Pressure", "Motion", "Why this status", "History"])
+    # Only the open tab is drawn: building every hidden chart made each live update slow,
+    # and Pause has to wait for the update in progress.
+    trend, pressure, motion, why, history = st.tabs(
+        ["Trend", "Pressure", "Motion", "Why this status", "History"], key="details_tabs", on_change="rerun"
+    )
 
-    with trend:
-        rows = db.get_predictions(user_id=uid, limit=60) if uid else []
-        if rows:
-            st.plotly_chart(plot_risk_trend(pd.DataFrame(rows), engine.risk_threshold, height=260), width="stretch")
-        else:
-            st.caption("No classified window yet.")
-        if decision is not None:
-            with st.container(horizontal=True):
-                st.metric("Slip risk", f"{decision.risk_score:.1f}%")
-                st.metric("Confidence", f"{decision.confidence_pct:.1f}%")
-                st.metric(
-                    "Risk windows in a row",
-                    f"{min(decision.consecutive_count, decision.required_consecutive)} of {decision.required_consecutive}",
-                    help="The count keeps rising while risk persists; the alarm needs this many in a row.",
-                )
+    if trend.open:
+        with trend:
+            _render_trend(uid, engine, decision)
+    elif pressure.open:
+        with pressure:
+            _render_pressure(df)
+    elif motion.open:
+        with motion:
+            render_raw_motion(df, include_charts=True, expander=False)
+    elif why.open:
+        with why:
+            _render_why(engine, decision, prediction)
+    elif history.open:
+        with history:
+            render_recent_status(db.get_predictions(user_id=uid, limit=12) if uid else [])
 
-    with pressure:
-        latest = sm.get_latest_sample()
+
+def _render_trend(uid: int | None, engine: Any, decision: Any) -> None:
+    db = get_database()
+    rows = db.get_predictions(user_id=uid, limit=60) if uid else []
+    if rows:
+        st.plotly_chart(plot_risk_trend(pd.DataFrame(rows), engine.risk_threshold, height=260), width="stretch")
+    else:
+        st.caption("No classified window yet.")
+    if decision is not None:
         with st.container(horizontal=True):
-            for label, key in (("Heel", "heel"), ("Mid-foot", "mid"), ("Toe", "toe")):
-                st.metric(label, f"{float(latest[key]):.0f} kPa" if latest else "—")
-        st.plotly_chart(plot_pressure_channels(df.tail(150), height=260), width="stretch")
-
-    with motion:
-        render_raw_motion(df, include_charts=True, expander=False)
-
-    with why:
-        st.markdown(window_alarm_reason(decision, engine))
-        gait = (prediction or {}).get("gait") if isinstance(prediction, dict) else None
-        if isinstance(gait, dict) and gait.get("sentence"):
-            cadence = gait.get("cadence_per_min")
-            st.caption(
-                f"Gait phase: {gait.get('dominant_phase') or '—'} · Centre of pressure: {gait.get('cop_label') or '—'} · "
-                f"Heel strikes: {f'{cadence:.0f}/min' if cadence else '—'}. Estimated from three pressure sensors and the six-axis IMU."
+            st.metric("Slip risk", f"{decision.risk_score:.1f}%")
+            st.metric("Confidence", f"{decision.confidence_pct:.1f}%")
+            st.metric(
+                "Risk windows in a row",
+                f"{min(decision.consecutive_count, decision.required_consecutive)} of {decision.required_consecutive}",
+                help="The count keeps rising while risk persists; the alarm needs this many in a row.",
             )
-        render_alarm_rules(engine, st.session_state.alert_manager)
 
-    with history:
-        render_recent_status(db.get_predictions(user_id=uid, limit=12) if uid else [])
+
+def _render_pressure(df: pd.DataFrame) -> None:
+    sm: SensorManager = st.session_state.sensor_manager
+    latest = sm.get_latest_sample()
+    with st.container(horizontal=True):
+        for label, key in (("Heel", "heel"), ("Mid-foot", "mid"), ("Toe", "toe")):
+            st.metric(label, f"{float(latest[key]):.0f} kPa" if latest else "—")
+    st.plotly_chart(plot_pressure_channels(df.tail(150), height=260), width="stretch")
+
+
+def _render_why(engine: Any, decision: Any, prediction: dict[str, Any] | None) -> None:
+    st.markdown(window_alarm_reason(decision, engine))
+    gait = (prediction or {}).get("gait") if isinstance(prediction, dict) else None
+    if isinstance(gait, dict) and gait.get("sentence"):
+        cadence = gait.get("cadence_per_min")
+        st.caption(
+            f"Gait phase: {gait.get('dominant_phase') or '—'} · Centre of pressure: {gait.get('cop_label') or '—'} · "
+            f"Heel strikes: {f'{cadence:.0f}/min' if cadence else '—'}. Estimated from three pressure sensors and the six-axis IMU."
+        )
+    render_alarm_rules(engine, st.session_state.alert_manager)
 
 
 def render_recent_status(rows: list[dict[str, Any]], limit: int = 12) -> None:

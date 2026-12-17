@@ -31,10 +31,13 @@ class SensorSimulator:
         self._recording: list[dict[str, Any]] = []
         self._replay_pos = 0
         self._replay_key: tuple[Any, ...] | None = None
+        self._demo_pos = 0
 
     def set_scenario(self, scenario: str) -> None:
-        if scenario not in config.SIMULATION_SCENARIOS:
+        if scenario != config.DEMO_SCENARIO and scenario not in config.SIMULATION_SCENARIOS:
             raise ValueError(f"Unsupported simulation scenario: {scenario}")
+        if scenario != self.scenario:
+            self._demo_pos = 0
         self.scenario = scenario
 
     def set_sampling_hz(self, hz: int) -> None:
@@ -54,8 +57,19 @@ class SensorSimulator:
             self._replay_key = None
         self.replay_enabled = enabled
 
+    def _demo_gait(self, count: int) -> str:
+        """Gait for the next batch of the guided demo, then advance the loop."""
+        pos = self._demo_pos % sum(length for _, length in config.DEMO_PHASES)
+        self._demo_pos += count
+        for gait, length in config.DEMO_PHASES:
+            if pos < length:
+                return gait
+            pos -= length
+        return config.DEMO_PHASES[0][0]
+
     def reset(self) -> None:
         self.step_index = 0
+        self._demo_pos = 0
         self._recording = []
         self._replay_pos = 0
         self._replay_key = None
@@ -218,6 +232,8 @@ class SensorSimulator:
 
     def next_batch(self, count: int = 10, scenario: str | None = None) -> list[dict[str, Any]]:
         active_scenario = scenario or self.scenario
+        if active_scenario == config.DEMO_SCENARIO:
+            active_scenario = self._demo_gait(count)
         if active_scenario not in config.SIMULATION_SCENARIOS:
             active_scenario = "Normal Walking"
         if self.replay_enabled:

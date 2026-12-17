@@ -14,6 +14,7 @@ import pandas as pd
 import config
 from database.database import DatabaseManager
 from models.train_model import train_and_save_model
+from modules.calibration import default_calibration
 from modules.feature_extraction import extract_window_features
 
 
@@ -78,7 +79,8 @@ class SlipRiskModel:
             raise ValueError("Sensor window is empty; cannot run prediction.")
 
         t0 = time.perf_counter()
-        features = extract_window_features(window_df, calibration=calibration, sampling_hz=sampling_hz)
+        baseline = calibration or default_calibration(int(sampling_hz))
+        features = extract_window_features(window_df, calibration=baseline, sampling_hz=sampling_hz)
         X = pd.DataFrame([[features[name] for name in config.ALL_FEATURE_NAMES]], columns=config.ALL_FEATURE_NAMES)
 
         probs = self.model.predict_proba(X)[0]

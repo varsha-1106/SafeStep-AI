@@ -136,7 +136,8 @@ def render_shoe_command(decision) -> None:
     if st.session_state.get("toasted_alarm_id") != alert_id:
         st.session_state.toasted_alarm_id = alert_id
         st.toast("Near-slip confirmed. Shoe alert sent.", icon=":material/vibration:")
-    play_demo_beep(alert_id)
+    with st.container(key="ss_beep"):  # hidden in CSS so the beep script never shifts the layout
+        play_demo_beep(alert_id)
 
 
 def shoe_command_text() -> str | None:

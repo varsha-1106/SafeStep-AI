@@ -35,7 +35,7 @@ function createSession(parent, key, kind, data) {
     const dt = Math.min(0.1, Math.max(0, (now - session.last) / 1000));
     session.last = now;
     try {
-      view.frame(dt);
+      view.frame(session.view.data?.paused ? 0 : dt); // Pause freezes the pose, the camera still renders
     } catch (err) {
       console.error("SafeStep view frame:", err);
     }

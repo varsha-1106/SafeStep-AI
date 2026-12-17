@@ -49,6 +49,7 @@ def init_session_state() -> None:
         sm = SensorManager()
         sm.set_mode(settings.get("operating_mode", "SIMULATION"))
         sm.simulator.set_sampling_hz(int(float(settings.get("sampling_hz", config.DEFAULT_SIMULATION_HZ))))
+        sm.simulator.set_scenario(config.DEMO_SCENARIO)
         st.session_state.sensor_manager = sm
     if "risk_engine" not in st.session_state:
         st.session_state.risk_engine = RiskDecisionEngine(
@@ -70,6 +71,8 @@ def init_session_state() -> None:
         st.session_state.last_alarm_raised = False
     if "played_alarm_id" not in st.session_state:
         st.session_state.played_alarm_id = None
+    if "sim_paused" not in st.session_state:
+        st.session_state.sim_paused = False
     if "persist_telemetry" not in st.session_state:
         st.session_state.persist_telemetry = True
 
