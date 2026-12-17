@@ -28,8 +28,14 @@ def get_database() -> DatabaseManager:
     return DatabaseManager()
 
 
-@st.cache_resource
 def get_ai_model() -> SlipRiskModel:
+    # Streamlit re-imports modules after a hot update but keeps cached objects. Keying on the
+    # class means new model code is used straight away instead of an instance of the old one.
+    return _load_ai_model(id(SlipRiskModel))
+
+
+@st.cache_resource
+def _load_ai_model(class_id: int) -> SlipRiskModel:
     model = SlipRiskModel()
     if not model.is_loaded:
         model.ensure_ready(db=get_database())

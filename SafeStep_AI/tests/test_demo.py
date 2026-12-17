@@ -85,3 +85,17 @@ def test_saved_hardware_mode_without_a_device_does_not_block_the_demo(tmp_path, 
     at.run()
     assert at.button(key="dash_start").disabled and at.info
     assert not at.exception
+
+
+def test_updated_model_code_replaces_the_cached_model(monkeypatch) -> None:
+    import utils.helpers as helpers
+
+    st.cache_resource.clear()
+    old = helpers.get_ai_model()
+    assert helpers.get_ai_model() is old
+
+    class Updated(SlipRiskModel):
+        pass
+
+    monkeypatch.setattr(helpers, "SlipRiskModel", Updated)
+    assert isinstance(helpers.get_ai_model(), Updated)

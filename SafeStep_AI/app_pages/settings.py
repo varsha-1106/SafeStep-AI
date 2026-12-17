@@ -36,7 +36,9 @@ with connection_tab:
         if mode_choice and mode_choice != sm.mode:
             sm.is_monitoring = False
             sm.set_mode(mode_choice)
-            db.update_setting("operating_mode", mode_choice)
+            # Saved for every visitor, so only keep ESP32 if this machine can have one.
+            if mode_choice == "SIMULATION" or any("USB" in port["hwid"].upper() for port in list_available_ports()):
+                db.update_setting("operating_mode", mode_choice)
             st.rerun()
         if sm.mode == "SIMULATION":
             st.caption("Use the simulator to run gait checks without a shoe connected.")
